@@ -847,8 +847,8 @@ impl App {
                 // Shows the result, unless it went somewhere else (or this is an archive's page).
                 if then.is_some() {
                     self.carry_on(ctx, then);
-                } else if path.parent() == self.dir.as_deref() {
-                    self.open(ctx, path);
+                } else if let Some(dir) = self.dir.clone().filter(|d| path.parent() == Some(d)) {
+                    self.open_folder(ctx, dir, crate::app::Start::File(path));
                 }
             }
             Some(Err(msg)) => {

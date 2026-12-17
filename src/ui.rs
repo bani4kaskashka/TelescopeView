@@ -1676,8 +1676,8 @@ impl App {
                 self.toast(format!("Saved {}", crate::files::file_name(&path)));
                 let panel_open = self.edit.is_some() || self.twins.is_some() || self.frames.is_some();
                 if !panel_open && path.parent() == self.dir.as_deref() {
-                    if self.current() == Some(&source) {
-                        self.open(ctx, path);
+                    if let (true, Some(dir)) = (self.current() == Some(&source), self.dir.clone()) {
+                        self.open_folder(ctx, dir, crate::app::Start::File(path));
                     } else {
                         self.resort(ctx);
                     }

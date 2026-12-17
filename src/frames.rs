@@ -898,6 +898,9 @@ fn fit_texture(img: &RgbImage, side: u32) -> ColorImage {
 pub fn save_shown(path: &Path, shown: &ColorImage, refetch: Option<video::Refetch>, target: &Path) -> Result<(), String> {
     let image = match refetch {
         Some(video::Refetch { from, fps, seekable }) => {
+            // shortcut: on a file with an uneven frame rate the time window can miss, and
+            // `decode_frame` then walks from the start (slow on a long video, but the right
+            // frame). Upgrade to the frame's real time if such 4K files turn up.
             let near = Some(from - REORDER as f64 / fps).filter(|&seek| seek > 0.0 && seekable);
             decode_frame(path, Locate { near, from, until: from + 1.0 / fps + 0.002 })?
         }

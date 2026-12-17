@@ -509,7 +509,7 @@ pub struct App {
     pub frames: Option<crate::frames::Picker>,
     /// `files` is in the order of the folder's Explorer window.
     pub followed: bool,
-    /// The next listing asks Explorer for its order again (F5).
+    /// The next listing asks Explorer for its order again (F5, a file opened by hand).
     pub ask_window: bool,
     /// Frames being saved by the shortcut report back here.
     pub frame_saves: (std::sync::mpsc::Sender<FrameSaved>, std::sync::mpsc::Receiver<FrameSaved>),
@@ -673,6 +673,9 @@ impl App {
 
     /// A folder or archive resumes where it was left; a file opens its folder at that file.
     pub fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
+        // Opened by hand (from Explorer, a drop, the dialog, a paste): the folder's window may
+        // have been sorted another way since, so it's asked again.
+        self.ask_window = true;
         let path = std::path::absolute(&path).unwrap_or(path);
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(MARK_EXT)) {
             match std::fs::read_to_string(&path).ok().and_then(|t| read_mark(&t)) {
@@ -710,7 +713,7 @@ impl App {
         }
         // The order of the folder's own window, if it's open in one. Listing the same folder
         // again (a rename, a saved copy) keeps the order on screen, and so does a window
-        // closed since: only F5 asks Explorer again.
+        // closed since: only F5 and opening a file by hand ask Explorer again.
         let was_followed = std::mem::take(&mut self.followed) && self.dir.as_ref() == Some(&dir);
         let ask = std::mem::take(&mut self.ask_window);
         if self.settings.folder_order && dir.is_dir() {
