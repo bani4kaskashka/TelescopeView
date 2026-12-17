@@ -30,10 +30,15 @@ New-Item -ItemType Directory -Force "$pkg/ffmpeg/bin" | Out-Null
 
 # ffmpeg, kept between runs.
 $base = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
-$zip = "ffmpeg-n9.0-latest-$ffArch-lgpl-shared-9.0.zip"
 $cache = "target/ffmpeg-cache"
 New-Item -ItemType Directory -Force $cache | Out-Null
 Invoke-WebRequest "$base/checksums.sha256" -OutFile "$cache/checksums.sha256"
+# The newest release build on the list: old versions are dropped from that page, so a fixed
+# name stops existing after a while.
+$zip = Get-Content "$cache/checksums.sha256" |
+    ForEach-Object { if ($_ -match "(ffmpeg-n[\d.]+-latest-$ffArch-lgpl-shared-[\d.]+\.zip)$") { $Matches[1] } } |
+    Sort-Object { [version]($_ -replace '^ffmpeg-n([\d.]+)-.*', '$1') } | Select-Object -Last 1
+if (-not $zip) { throw "no ffmpeg build for $ffArch in checksums.sha256" }
 $want = ((Select-String -Path "$cache/checksums.sha256" -SimpleMatch $zip).Line -split '\s+')[0]
 if (-not (Test-Path "$cache/$zip") -or (Get-FileHash "$cache/$zip" -Algorithm SHA256).Hash -ne $want) {
     Invoke-WebRequest "$base/$zip" -OutFile "$cache/$zip"

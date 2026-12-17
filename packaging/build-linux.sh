@@ -70,11 +70,14 @@ cp packaging/linux/ocr-models.txt "$out/ocr/README.txt"
 if [ "${BUNDLE_FFMPEG:-0}" = 1 ]; then
     [ -n "$ff" ] || { echo "no portable ffmpeg for $arch" >&2; exit 1; }
     base=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest
-    file="ffmpeg-n9.0-latest-$ff-lgpl-shared-9.0.tar.xz"
     dl=target/ffmpeg-dl
     rm -rf "$dl" && mkdir -p "$dl"
-    curl -fsSL -o "$dl/$file" "$base/$file"
     curl -fsSL -o "$dl/checksums.sha256" "$base/checksums.sha256"
+    # The newest release build on the list: old versions are dropped from that page, so a
+    # fixed name stops existing after a while.
+    file=$(grep -o "ffmpeg-n[0-9.]*-latest-$ff-lgpl-shared-[0-9.]*\.tar\.xz\$" "$dl/checksums.sha256" | sort -V | tail -n 1)
+    [ -n "$file" ] || { echo "no ffmpeg build for $ff in checksums.sha256" >&2; exit 1; }
+    curl -fsSL -o "$dl/$file" "$base/$file"
     (cd "$dl" && grep " $file\$" checksums.sha256 | sha256sum -c -)
     tar -xJf "$dl/$file" -C "$dl"
     src="$dl/${file%.tar.xz}"
