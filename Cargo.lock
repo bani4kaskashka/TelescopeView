@@ -4185,10 +4185,11 @@ dependencies = [
 
 [[package]]
 name = "telescope-view"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "arboard",
  "bytemuck",
+ "clipboard-win",
  "cpal",
  "eframe",
  "env_logger",

@@ -49,7 +49,8 @@ zoom lock, thumbnails and the slideshow. Settings, Toolbar puts any of those bac
   any side of the window to move it there. Right-click it for size, a floating panel and the
   rest. Hovering the bottom
   bar previews the page under the mouse.
-- **Files:** copy image / path / the file itself (Ctrl+Shift+F, pastes into Explorer), show in Explorer, rename (F2), delete to the Recycle Bin (Del; it asks
+- **Files:** copy image (Ctrl+C; on Windows the file goes with it, so a folder or a chat gets it
+  under its real name) / path / the file itself (Ctrl+Shift+F, pastes into Explorer), show in Explorer, rename (F2), delete to the Recycle Bin (Del; it asks
   first unless you tick "Don't ask again", and a video pauses while it asks),
   save the rotation or flip into the file (Ctrl+S, lossless for JPEG), copy / move to a folder, set as
   desktop background or (Windows) lock screen from the ... menu's "Set as", and on Windows Open with, Edit, Print and Properties.

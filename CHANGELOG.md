@@ -6,6 +6,13 @@ All notable changes to TelescopeView are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1]
+
+### Fixed
+- Copy image (Ctrl+C) pasted into a folder or a chat as "image.png". On Windows the file now
+  goes on the clipboard beside the pixels, so those get the real file under its own name; an
+  image editor still gets the pixels.
+
 ## [1.2.0]
 
 ### Added
@@ -126,7 +133,8 @@ The first release.
 - One window: files opened while TelescopeView is running show up in the open window.
 - Windows "Open with" and Default apps registration, for the current user only.
 
-[Unreleased]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v0.1.4...v1.0.0

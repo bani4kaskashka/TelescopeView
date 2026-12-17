@@ -2013,7 +2013,16 @@ impl App {
                 let bytes: Vec<u8> = tile.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
                 with_clipboard(|cb| {
                     cb.set_image(arboard::ImageData { width: w, height: h, bytes: bytes.into() })
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                    // Pixels alone get pasted as "image.png"; with the file beside them a folder
+                    // or a chat takes the file, under its own name.
+                    #[cfg(windows)]
+                    if let Some(file) = path.to_str().filter(|_| path.is_file())
+                        && let Ok(_open) = clipboard_win::Clipboard::new_attempts(10)
+                    {
+                        let _ = clipboard_win::raw::set_file_list(&[file]);
+                    }
+                    Ok(())
                 })
             });
             match result {
