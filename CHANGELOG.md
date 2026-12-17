@@ -30,6 +30,7 @@ All notable changes to TelescopeView are listed here. The format follows
   the left and right thirds: a click anywhere else pauses it. Pictures and comics keep the thirds.
 - Delete asks first for everyone (it was off unless turned on), with "Don't ask again" in the
   box. A playing video pauses while it asks.
+- The Windows downloads and the Linux zips carry ffmpeg 9.1 (9.0 before).
 
 ### Fixed
 - Ctrl+C, Ctrl+Shift+C and Ctrl+V did nothing from the keyboard, only from the menu.
