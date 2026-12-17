@@ -1,6 +1,6 @@
 [package]
 name = "telescope-view"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 description = "The fastest gallery viewer: pictures, videos, comics, manga and webtoons"
 license = "MIT OR Apache-2.0"
@@ -37,7 +37,7 @@ cpal = "0.18.2"
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 winreg = "0.55"
-windows = { version = "0.62", features = ["Graphics_Imaging", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_System_Registry", "Win32_Storage_Packaging_Appx", "Data_Pdf", "Storage", "Storage_Streams", "Foundation", "Foundation_Collections", "System_UserProfile", "Media_Ocr"] }
+windows = { version = "0.62", features = ["Graphics_Imaging", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Ole", "Win32_System_Memory", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_System_Registry", "Win32_Storage_Packaging_Appx", "Data_Pdf", "Storage", "Storage_Streams", "Foundation", "Foundation_Collections", "System_UserProfile", "Media_Ocr"] }
 
 # Delete goes to the Trash / the desktop's trash folder.
 [target.'cfg(not(windows))'.dependencies]

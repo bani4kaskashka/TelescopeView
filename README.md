@@ -52,7 +52,9 @@ it. TelescopeView works ahead of you, and keeps the tools where you already are:
 | **Viewing** | Fit to window or width, zoom, zoom lock for comparing shots, enlarge small images, rotate and flip (saved losslessly into JPEGs), fullscreen, slideshow, an optional glide between images |
 | **Picture editor** | Dials for light balance, brightness, exposure, contrast, highlights, shadows, saturation, tint, temperature, sharpness, definition and straighten. Crop with free, original or fixed ratios, undo and redo, and a before/after line to drag. EXIF and the color profile are kept |
 | **Find duplicates** | Scan a folder for exact copies and look-alikes, then go through them in pairs. Nothing is deleted until you confirm on the last page, and then it goes to the Recycle Bin |
-| **Pick a frame** | Split a video into every frame as a grid and save any of them at full resolution as PNG or JPEG. It never overwrites a file |
+| **Frames from videos** | C saves the frame on screen as a PNG at once, at the video's full size. Pick a frame splits a video into every frame as a grid and saves any of them as PNG or JPEG. Neither overwrites a file |
+| **Select text** | Read the words in a picture, a comic page or a paused video frame, pick them with the mouse and copy them. Works offline |
+| **Your folder's order** | On Windows, pictures come in the order of the Explorer window they were opened from, whatever it's sorted by. Elsewhere: name, dates, size, type or random |
 | **Comics and manga** | Two-page spreads (cover alone, wide scans alone), right-to-left reading, split wide pages, chapter-to-chapter reading, go to page |
 | **Webtoons** | Turn a folder into one long vertical strip, with adjustable column width and auto-scroll |
 | **Bookmarks** | Bookmark any page, see it on the page bar, and save it as a `.tvmark` file that reopens right there |
@@ -65,7 +67,7 @@ it. TelescopeView works ahead of you, and keeps the tools where you already are:
 
 See the **[user guide](docs/GUIDE.md)** for everything it does and every shortcut.
 
-TelescopeView keeps growing, and more tools are on the way. The newest one saves an enlarged copy of a picture, 2x or 4x, from the ... menu. You'll see the difference mostly on small pictures.
+TelescopeView keeps growing, and more tools are on the way. The newest ones: C saves the video frame on screen, Select text copies the words out of a picture, and a folder is shown in the order of its Explorer window.
 
 ## Supported formats
 
@@ -108,9 +110,10 @@ Open a picture (double-click, drag it onto the window, or Ctrl+O) and use the ar
 | V | Webtoon strip | B | Bookmark the page |
 | P | Two-page spread | G | Go to page |
 | M | Right to left (manga) | H | Every shortcut |
-| Shift+E | Edit the picture | | |
+| Shift+E | Edit the picture | C | Save the video frame on screen |
+| Shift+T | Select text | Space | Play / pause a video |
 
-The pencil in the top bar opens the editor too. Find duplicates and Pick a frame are in the **...**
+The pencil in the top bar opens the editor too. Find duplicates, Pick a frame and Sort by are in the **...**
 menu. Settings are under the sliders button in the toolbar, or Ctrl+,.
 
 ## Making it your default viewer

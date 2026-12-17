@@ -6,7 +6,17 @@ All notable changes to TelescopeView are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0]
+
 ### Added
+- Save this frame: C on a video (or the ... menu / a right-click) saves the frame on screen as a
+  PNG next to the video, without opening Pick a frame. Nothing before that frame is decoded. A
+  video larger than 2560 px plays scaled down, so that one frame is decoded again at full size.
+- Same order as the folder's window (Windows): a folder that's open in Explorer is shown in that
+  window's order, whatever it's sorted or grouped by, instead of always by name. The order holds
+  after the window closes; F5 asks again. Folders that aren't open in a window use "Sort by" as
+  before. On by default; picking a sort by hand turns it off, and "Sort by" in the ... menu or
+  Settings turns it back on.
 - Select text: Shift+T, or the ... menu or a right-click, reads the words in the pictures on
   screen (comic pages and paused video frames too). Drag, click a word or double-click a line,
   then Ctrl+T copies it. On a picture that fits the window, hold the left button for a moment
@@ -15,8 +25,15 @@ All notable changes to TelescopeView are listed here. The format follows
 - A Microsoft Store package (.msix) is built with the Windows downloads. It isn't on the
   release page: it installs once the Store signs it.
 
+### Changed
+- On a video only a narrow strip at each edge turns to the next or previous file, instead of
+  the left and right thirds: a click anywhere else pauses it. Pictures and comics keep the thirds.
+- Delete asks first for everyone (it was off unless turned on), with "Don't ask again" in the
+  box. A playing video pauses while it asks.
+
 ### Fixed
 - Ctrl+C, Ctrl+Shift+C and Ctrl+V did nothing from the keyboard, only from the menu.
+- Deleting a video while it played could fail on Windows, because the file was still open.
 
 ## [1.1.0]
 
@@ -108,7 +125,8 @@ The first release.
 - One window: files opened while TelescopeView is running show up in the open window.
 - Windows "Open with" and Default apps registration, for the current user only.
 
-[Unreleased]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v0.1.4...v1.0.0
 [0.1.4]: https://github.com/bani4kaskashka/TelescopeView/compare/v0.1.3...v0.1.4

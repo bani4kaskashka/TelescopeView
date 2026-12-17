@@ -539,6 +539,98 @@ pub fn list_images(dir: &Path, sort: SortBy, descending: bool) -> std::io::Resul
     Ok(files.into_iter().map(|e| e.path).collect())
 }
 
+/// Puts `files` in the order `known` has them (matched by file name); the ones it doesn't
+/// list stay after them, in the order they came in.
+pub fn keep_order(files: &mut [PathBuf], known: &[PathBuf]) {
+    let key = |p: &Path| file_name(p).to_lowercase();
+    let place: std::collections::HashMap<String, usize> =
+        known.iter().enumerate().map(|(i, p)| (key(p), i)).collect();
+    files.sort_by_cached_key(|p| place.get(&key(p)).copied().unwrap_or(usize::MAX));
+}
+
+/// The files of `dir` in the order an open Explorer window shows them (its sort, its groups),
+/// or `None` when no window has that folder open. Asked on a thread of its own and given half
+/// a second, so a stuck Explorer can't hold the picture up.
+#[cfg(windows)]
+pub fn window_order(dir: &Path) -> Option<Vec<PathBuf>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tx.send(unsafe { explorer_order(&dir) });
+    });
+    rx.recv_timeout(std::time::Duration::from_millis(500)).ok().flatten()
+}
+
+#[cfg(not(windows))]
+pub fn window_order(_: &Path) -> Option<Vec<PathBuf>> {
+    None
+}
+
+#[cfg(windows)]
+unsafe fn explorer_order(dir: &Path) -> Option<Vec<PathBuf>> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Ole::{CF_HDROP, ReleaseStgMedium};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::*;
+    use windows::core::Interface;
+    let wide = |b: &[u16]| PathBuf::from(std::ffi::OsString::from_wide(b));
+    let same = |a: &Path, b: &Path| a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).ok()?;
+        // Every Explorer window, and every tab in one.
+        for i in 0..windows.Count().ok()? {
+            let view = (|| {
+                let browser: IShellBrowser =
+                    windows.Item(&VARIANT::from(i)).ok()?.cast::<IServiceProvider>().ok()?.QueryService(&SID_STopLevelBrowser).ok()?;
+                browser.QueryActiveShellView().ok()?.cast::<IFolderView>().ok()
+            })();
+            let Some(view) = view else { continue };
+            let Ok(folder) = view.GetFolder::<IPersistFolder2>() else { continue };
+            let Ok(pidl) = folder.GetCurFolder() else { continue };
+            let mut buf = [0u16; 1024];
+            let named = SHGetPathFromIDListEx(pidl as *const ITEMIDLIST, &mut buf, GPFIDL_DEFAULT).as_bool();
+            CoTaskMemFree(Some(pidl as *const _));
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+            if !named || !same(&wide(&buf[..len]), dir) {
+                continue;
+            }
+            // The whole view as one list of paths: a single call across to Explorer.
+            let Ok(data) = view.Items::<IDataObject>(_SVGIO(SVGIO_ALLVIEW.0 | SVGIO_FLAG_VIEWORDER.0)) else { continue };
+            let format = FORMATETC {
+                cfFormat: CF_HDROP.0,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            };
+            let Ok(mut medium) = data.GetData(&format) else { continue };
+            // Read straight out of the block: names end in a zero, the list in an empty name.
+            // (DragQueryFile walks from the start for each one, half a second on 5000 files.)
+            let block = GlobalLock(medium.u.hGlobal) as *const u8;
+            let mut paths = Vec::new();
+            if !block.is_null() && (*(block as *const DROPFILES)).fWide.as_bool() {
+                let mut name = block.add((*(block as *const DROPFILES)).pFiles as usize) as *const u16;
+                loop {
+                    let len = (0..).take_while(|&k| *name.add(k) != 0).count();
+                    if len == 0 {
+                        break;
+                    }
+                    paths.push(wide(std::slice::from_raw_parts(name, len)));
+                    name = name.add(len + 1);
+                }
+            }
+            let _ = GlobalUnlock(medium.u.hGlobal);
+            ReleaseStgMedium(&mut medium);
+            return Some(paths);
+        }
+    }
+    None
+}
+
 struct Entry {
     path: PathBuf,
     modified: SystemTime,
@@ -773,6 +865,18 @@ pub fn format_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_order_is_kept_and_new_files_go_last() {
+        let p = |names: &[&str]| names.iter().map(|n| Path::new("d").join(n)).collect::<Vec<_>>();
+        let mut files = p(&["a.jpg", "b.jpg", "c.jpg", "new.jpg"]);
+        // Explorer's list: another order, its own spelling, a file that isn't a picture, one that's gone.
+        keep_order(&mut files, &p(&["C.JPG", "notes.txt", "a.jpg", "gone.jpg", "b.jpg"]));
+        assert_eq!(files, p(&["c.jpg", "a.jpg", "b.jpg", "new.jpg"]));
+        let mut untouched = p(&["a.jpg", "b.jpg"]);
+        keep_order(&mut untouched, &[]);
+        assert_eq!(untouched, p(&["a.jpg", "b.jpg"]));
+    }
 
     #[test]
     fn natural_order() {

@@ -53,7 +53,11 @@ impl App {
     /// before deleting for good.
     pub fn delete_current(&mut self, ctx: &egui::Context) {
         let Some(path) = self.need_file() else { return };
-        if self.settings.confirm_delete {
+        if self.settings.ask_before_delete {
+            // A video holds still on screen while you decide.
+            if self.video.as_ref().is_some_and(|v| v.path == path && !v.paused) {
+                self.toggle_pause();
+            }
             self.confirm_delete = Some(path);
         } else {
             self.delete_now(ctx, path);
@@ -61,13 +65,22 @@ impl App {
     }
 
     pub fn delete_now(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+        // ffmpeg keeps a playing (or pre-opened) video open, and Windows won't delete an open file.
+        if self.video.as_ref().is_some_and(|v| v.path == path) {
+            self.video = None;
+        }
+        self.video_opening.retain(|o| o.path != path);
         match recycle(&path) {
             Ok(()) if !path.exists() => {
                 self.forget_current(ctx);
                 self.toast(format!("Deleted {}", files::file_name(&path)));
             }
-            Ok(()) => {} // Cancelled in Windows' own dialog.
-            Err(e) => self.toast(format!("Couldn't delete: {e}")),
+            // Cancelled in Windows' own dialog, or failed: a video starts again.
+            Ok(()) => self.video_tried = None,
+            Err(e) => {
+                self.video_tried = None;
+                self.toast(format!("Couldn't delete: {e}"));
+            }
         }
     }
 
@@ -122,6 +135,10 @@ impl App {
         }
         match std::fs::rename(&path, &target) {
             Ok(()) => {
+                // Under its new name it keeps its place in an order taken from Explorer.
+                if let Some(f) = self.files.iter_mut().find(|f| **f == path) {
+                    *f = target.clone();
+                }
                 let dir = self.dir.clone();
                 if let Some(dir) = dir {
                     self.open_folder(ctx, dir, Start::File(target));

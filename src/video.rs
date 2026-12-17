@@ -334,12 +334,22 @@ pub struct Player {
     frames: Receiver<(f64, Vec<Color32>)>,
     next: Option<(f64, Vec<Color32>)>,
     pub texture: Option<TextureHandle>,
-    /// The frame on screen.
+    /// The frame on screen, and its time.
     pub frame: Option<Arc<ColorImage>>,
+    shown_at: f64,
     children: Vec<Arc<Mutex<Child>>>,
     /// Bumped on every seek, so old reader threads stop.
     generation: Arc<AtomicU64>,
     pub error: Option<String>,
+}
+
+/// What decoding the frame on screen again at full size takes: the time from which it's the
+/// first frame, the player's frame rate, and whether the file can seek.
+#[derive(Clone, Copy)]
+pub struct Refetch {
+    pub from: f64,
+    pub fps: f64,
+    pub seekable: bool,
 }
 
 /// A player being started on a thread of its own (ffprobe and the sound device take a moment).
@@ -391,12 +401,23 @@ impl Player {
             next: None,
             texture: None,
             frame: None,
+            shown_at: 0.0,
             children: Vec::new(),
             generation: Arc::new(AtomicU64::new(0)),
             error: None,
         };
         player.seek(0.0);
         Ok(player)
+    }
+
+    /// The frame on screen and its time, for saving. The third is set when the video plays
+    /// smaller than the file is (over `MAX_SIDE`).
+    pub fn shown(&self) -> Option<(Arc<ColorImage>, f64, Option<Refetch>)> {
+        let scaled = self.info.source.size.map(|v| v as usize) != self.info.size;
+        // ffmpeg hands each time slot the frame nearest to it, and nothing from before the seek.
+        let from = (self.shown_at - 0.5 / self.info.fps).max(self.seek_at - 0.001);
+        let refetch = Refetch { from, fps: self.info.fps, seekable: self.info.duration > 0.0 };
+        Some((self.frame.clone()?, self.shown_at, scaled.then_some(refetch)))
     }
 
     pub fn duration(&self) -> f64 {
@@ -592,7 +613,8 @@ impl Player {
                 _ => break,
             }
         }
-        if let Some((_, px)) = shown {
+        if let Some((at, px)) = shown {
+            self.shown_at = at;
             // Shared with the texture, not copied: kept for Select text on a paused frame.
             let image = Arc::new(ColorImage::new(self.info.size, px));
             self.frame = Some(image.clone());
@@ -609,7 +631,9 @@ impl Player {
 
     fn stop_children(&mut self) {
         for c in self.children.drain(..) {
-            let _ = c.lock().unwrap_or_else(|e| e.into_inner()).kill();
+            let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
+            // Waited on so the file is let go of now (deleting it right after needs that).
+            let _ = c.kill().and_then(|_| c.wait());
         }
     }
 }
@@ -823,9 +847,70 @@ pub fn clock(t: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A video wider than `MAX_SIDE` plays scaled down, so its frame is decoded again to save
+    /// it at full size. That has to be the frame that was on screen, wherever the seek landed.
+    #[test]
+    fn a_scaled_down_video_saves_the_frame_on_screen() {
+        let dir = std::env::temp_dir().join("telescopeview-tests").join("grab");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("wide.mp4");
+        // Every frame a flat grey of its own: frame N is N*5 bright.
+        let made = command("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("nullsrc=s=2600x64:r=30:d=1.5,geq=lum='N*5':cb=128:cr=128,format=yuv420p")
+            .args(["-c:v", "mpeg4", "-g", "12", "-bf", "2", "-q:v", "1"])
+            .arg(&path)
+            .stdin(Stdio::null())
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("no ffmpeg to make a test video with, skipping");
+            return;
+        }
+        let ctx = egui::Context::default();
+        // A headless context starts out allowing only small textures.
+        ctx.run_ui(egui::RawInput { max_texture_side: Some(8192), ..Default::default() }, |_| {}).textures_delta.clear();
+        let mut player = Player::start(&path, 0.0, true).unwrap();
+        let wait = |player: &mut Player, after: Option<f64>| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while player.shown().is_none_or(|(_, at, _)| after == Some(at)) {
+                assert!(Instant::now() < until, "no frame came");
+                std::thread::sleep(Duration::from_millis(5));
+                player.tick(&ctx);
+            }
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut check = |player: &Player, what: &str| {
+            let (frame, at, refetch) = player.shown().unwrap();
+            assert_eq!(frame.size, [2560, 62], "plays scaled down");
+            let target = dir.join("frame.png");
+            crate::frames::save_shown(&path, &frame, refetch, &target).unwrap();
+            let saved = image::open(&target).unwrap().to_rgb8();
+            assert_eq!(saved.dimensions(), (2600, 64), "saved at full size");
+            let (on_screen, in_file) = (frame.pixels[0].r() as i32, saved.get_pixel(0, 0)[0] as i32);
+            assert!((on_screen - in_file).abs() <= 2, "{what}, at {at}: {on_screen} on screen, {in_file} saved");
+            seen.insert(in_file);
+        };
+        // Seeks that land on a frame, just after one, and just before one.
+        for t in [0.0, 0.5, 0.51, 0.52, 0.983, 1.2] {
+            let before = player.shown().map(|(_, at, _)| at).filter(|_| t > 0.0);
+            player.seek(t);
+            wait(&mut player, before);
+            check(&player, "the frame a seek stops on");
+            // With no texture the newest frame that's ready is shown: a few frames further on,
+            // like a video paused while it plays.
+            let first = player.shown().map(|(_, at, _)| at);
+            player.texture = None;
+            wait(&mut player, first);
+            check(&player, "a frame further on");
+        }
+        assert!(seen.len() >= 8, "the seeks land on different frames: {seen:?}");
+    }
+
     #[test]
     fn clock_text() {
-        assert_eq!(super::clock(65.4), "1:05");
-        assert_eq!(super::clock(3725.0), "1:02:05");
+        assert_eq!(clock(65.4), "1:05");
+        assert_eq!(clock(3725.0), "1:02:05");
     }
 }

@@ -27,7 +27,8 @@ layout in use) has fit, webtoon strip, two pages, right to left, split wide page
 zoom lock, thumbnails and the slideshow. Settings, Toolbar puts any of those back as a button.
 
 - **Next / previous:** arrows, A / D, PgUp / PgDn, mouse back / forward, or click the
-  left / right third of the picture. The wheel zooms around the cursor (Settings, Viewing can make
+  left / right third of the picture. On a video only a narrow strip at each edge turns, where
+  the side arrow shows, so a click meant to pause it doesn't skip it. The wheel zooms around the cursor (Settings, Viewing can make
   it scroll and turn pages instead; on a video it always zooms). The thin bar at the bottom jumps anywhere (click or drag).
 - **Fit and zoom:** F fits the window, W fits the width, E enlarges small images. The zoom
   slider and percentage sit in the toolbar (click the percentage for actual size and back);
@@ -40,15 +41,16 @@ zoom lock, thumbnails and the slideshow. Settings, Toolbar puts any of those bac
   and GPS location from the EXIF.
 - **Animations** (GIF, APNG, WebP): K pauses, `,` and `.` step frame by frame.
 - **Videos:** play on their own; the ones either side are opened ahead, so moving to them starts
-  at once (loading dots while one still starts). Space or K (or a click in the middle) plays /
-  pauses, `,` and `.` jump 5 seconds, and the bar along the bottom (shown while the mouse moves or it's paused)
+  at once (loading dots while one still starts). Space or K (or a click on it, away from the two edges) plays /
+  pauses, C saves the frame on screen, `,` and `.` jump 5 seconds, and the bar along the bottom (shown while the mouse moves or it's paused)
   has the seek bar, mute and volume.
 - **Thumbnails** (N, or the view menu): every picture in the folder in a strip that slides out
   when the mouse touches its edge. The pin in its corner keeps it on screen; drag the panel to
   any side of the window to move it there. Right-click it for size, a floating panel and the
   rest. Hovering the bottom
   bar previews the page under the mouse.
-- **Files:** copy image / path / the file itself (Ctrl+Shift+F, pastes into Explorer), show in Explorer, rename (F2), delete to the Recycle Bin (Del),
+- **Files:** copy image / path / the file itself (Ctrl+Shift+F, pastes into Explorer), show in Explorer, rename (F2), delete to the Recycle Bin (Del; it asks
+  first unless you tick "Don't ask again", and a video pauses while it asks),
   save the rotation or flip into the file (Ctrl+S, lossless for JPEG), copy / move to a folder, set as
   desktop background or (Windows) lock screen from the ... menu's "Set as", and on Windows Open with, Edit, Print and Properties.
 - **Editing:** the pencil in the top bar, Shift+E or the ... menu opens the editor along the
@@ -68,6 +70,11 @@ zoom lock, thumbnails and the slideshow. Settings, Toolbar puts any of those bac
   "Move to Recycle Bin" on the last page. Exact copies always show; moving the slider never scans
   again. Rotated or mirrored copies aren't found, and crops need a lower slider (about 75 for 3%
   off each side). Settings, Toolbar can give it a button.
+- **Save this frame** (C, or the ... menu / a right-click on a video): saves the frame on screen
+  as a PNG next to the video, named after the video and the time, and never over another file.
+  Pause first to choose the frame. Nothing before it is decoded: the picture on screen is written
+  as it is, and a video larger than 2560 px (which plays scaled down) has that one frame decoded
+  again at full size. For going through frames one by one there's Pick a frame.
 - **Pick a frame:** on a video, the ... menu (or a right-click) splits it into every frame as a
   grid, starting from where the video was. Arrows, Page Up/Down, Home and End move around, or
   click or drag the slider. Enter or a double-click saves that frame at full resolution as PNG or
@@ -96,6 +103,13 @@ zoom lock, thumbnails and the slideshow. Settings, Toolbar puts any of those bac
 - **Position bar:** the tiny bookmarks above it are your bookmarked pages.
 - **Resume:** every folder reopens where you left it. If an external drive comes back under
   another letter, the saved places follow it.
+- **Order:** on Windows, a folder that's open in an Explorer window is shown in that window's
+  order: its sort, whichever column that is, and its groups. Opening a picture from a folder
+  sorted by date goes through them by date. The order stays as it was when the folder was opened,
+  also after the window closes; F5 asks Explorer again. Folders that aren't open in a window use
+  "Sort by" (name, dates, size, type, random) from the ... menu or Settings. Picking one of those
+  by hand sorts that way from then on; "Same order as the folder's window" in the same menu
+  goes back to following Explorer.
 - **Paste** (Ctrl+V): opens a copied file or path, or a copied picture (saved as a PNG first).
 - **One window:** opening another file while TelescopeView is up shows it in the open window
   (can be turned off in Settings, Window).
@@ -126,7 +140,8 @@ chosen one on the right.
 
 - **Viewing:** fit, zoom step, enlarge small images, zoom lock, mouse wheel turns pages instead
   of zooming, click zones, arrow keys look around a zoomed-in image first, sharp pixels.
-- **Folders and order:** what happens at the last image, reopening where you left off, sort order.
+- **Folders and order:** what happens at the last image, reopening where you left off, the same order as the folder's
+  window, sort order.
 - **Comics:** two pages, right to left, split wide pages.
 - **Thumbnails:** on or off, only at the edge, where, size, preview on the bottom bar.
 - **Slideshow:** seconds per image, stop at the end.

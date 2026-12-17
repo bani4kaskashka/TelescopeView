@@ -134,6 +134,9 @@ pub enum Fit {
     Width,
 }
 
+/// A saved video frame's file, or why it couldn't be saved.
+pub type FrameSaved = Result<PathBuf, String>;
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -142,6 +145,8 @@ pub struct Settings {
     pub slideshow_secs: u32,
     pub sort: SortBy,
     pub sort_desc: bool,
+    /// A folder open in Explorer is shown in that window's order; `sort` is for the rest.
+    pub folder_order: bool,
     pub show_info: bool,
     /// Most recent first: a folder (or archive) and the page last viewed in it, relative to
     /// it. Reopening resumes there, and the first few are the "recent" list.
@@ -218,7 +223,8 @@ pub struct Settings {
     /// Esc with nothing else to close closes the window (quick-look style).
     pub esc_closes: bool,
     pub start_fullscreen: bool,
-    pub confirm_delete: bool,
+    /// Renamed from `confirm_delete` (off by default then) so everyone starts with it on.
+    pub ask_before_delete: bool,
     /// Seconds before the bars and cursor hide in fullscreen.
     pub bars_hide_secs: f32,
     /// Zoom factor per + / − press or wheel notch.
@@ -306,6 +312,7 @@ impl Default for Settings {
             slideshow_secs: 5,
             sort: SortBy::Name,
             sort_desc: false,
+            folder_order: cfg!(windows),
             show_info: false,
             history: Vec::new(),
             strip_dirs: Vec::new(),
@@ -349,7 +356,7 @@ impl Default for Settings {
             sharp_pixels: false,
             esc_closes: false,
             start_fullscreen: false,
-            confirm_delete: false,
+            ask_before_delete: true,
             bars_hide_secs: 1.8,
             zoom_step: 1.25,
             slideshow_stops: false,
@@ -500,6 +507,12 @@ pub struct App {
     pub twins: Option<crate::twins::Panel>,
     /// Pick a frame, over the whole window.
     pub frames: Option<crate::frames::Picker>,
+    /// `files` is in the order of the folder's Explorer window.
+    pub followed: bool,
+    /// The next listing asks Explorer for its order again (F5).
+    pub ask_window: bool,
+    /// Frames being saved by the shortcut report back here.
+    pub frame_saves: (std::sync::mpsc::Sender<FrameSaved>, std::sync::mpsc::Receiver<FrameSaved>),
     /// Save an enlarged copy, working on its own thread.
     pub enlarging: Option<crate::enlarging::Job>,
     /// Select text is on.
@@ -612,6 +625,9 @@ impl App {
             twins_ask: None,
             twins: None,
             frames: None,
+            followed: false,
+            ask_window: false,
+            frame_saves: std::sync::mpsc::channel(),
             enlarging: None,
             text: None,
         };
@@ -691,6 +707,21 @@ impl App {
             && !files.contains(t)
         {
             files.push(t.clone());
+        }
+        // The order of the folder's own window, if it's open in one. Listing the same folder
+        // again (a rename, a saved copy) keeps the order on screen, and so does a window
+        // closed since: only F5 asks Explorer again.
+        let was_followed = std::mem::take(&mut self.followed) && self.dir.as_ref() == Some(&dir);
+        let ask = std::mem::take(&mut self.ask_window);
+        if self.settings.folder_order && dir.is_dir() {
+            let known = match was_followed && !ask {
+                true => Some(self.files.clone()),
+                false => files::window_order(&dir).or_else(|| was_followed.then(|| self.files.clone())),
+            };
+            if let Some(known) = known {
+                files::keep_order(&mut files, &known);
+                self.followed = true;
+            }
         }
         if files.is_empty() {
             // A series folder: chapters inside, no pages of its own. Carry on with the chapter
@@ -1336,6 +1367,7 @@ impl App {
             self.cache.remove(&cur);
             self.decoded.remove(&cur);
         }
+        self.ask_window = true;
         self.resort(ctx);
         self.toast("Reloaded");
     }
@@ -1609,11 +1641,8 @@ impl App {
         }
         if let Some(path) = self.confirm_delete.clone() {
             let (yes, no) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-            if yes {
-                self.confirm_delete = None;
-                self.delete_now(ctx, path);
-            } else if no {
-                self.confirm_delete = None;
+            if yes || no {
+                self.answer_delete(ctx, path, yes);
             }
             return;
         }
@@ -1793,6 +1822,9 @@ impl App {
         }
         if hit(Action::Pause) {
             self.toggle_pause();
+        }
+        if hit(Action::SaveFrame) {
+            self.save_frame(ctx);
         }
         if hit(Action::Edit) {
             self.start_edit(ctx, self.index);
@@ -2219,6 +2251,7 @@ impl eframe::App for App {
         }
         self.pump_edit(ctx);
         self.pump_enlarging(ctx);
+        self.pump_frame_saves();
         // Back to the small window once the user stops flipping, freeing the far-ahead images.
         if self.fast {
             let idle = self.last_step.map_or(Duration::MAX, |t| t.elapsed());

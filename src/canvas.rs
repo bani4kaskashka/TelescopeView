@@ -18,6 +18,20 @@ const STRIP_WHEEL_STEP: f32 = 180.0;
 /// Touchpad scrolling turns at most one page per this long.
 const TOUCHPAD_TURN_GAP: Duration = Duration::from_millis(350);
 
+/// On a video only this much of each side turns the page, in points.
+const VIDEO_SIDE: f32 = 72.0;
+
+/// 0 on the left strip, 2 on the right one, 1 between them.
+fn zone_of(x: f32, rect: Rect, side: f32) -> i32 {
+    if x < rect.left() + side {
+        0
+    } else if x >= rect.right() - side {
+        2
+    } else {
+        1
+    }
+}
+
 impl App {
     pub fn canvas(&mut self, ui: &mut egui::Ui) {
         let rect = ui.max_rect();
@@ -27,9 +41,9 @@ impl App {
         self.view_size = rect.size();
         self.ppp = ctx.pixels_per_point();
 
-        // Click zones: the outer thirds turn the page (mirrored for right to left), the middle
+        // Click zones: the sides turn the page (mirrored for right to left), the middle
         // double-clicks to fullscreen. A double-click on a side is just two page turns.
-        let zone = resp.interact_pointer_pos().map(|p| ((p.x - rect.left()) / rect.width() * 3.0).floor() as i32);
+        let zone = resp.interact_pointer_pos().map(|p| zone_of(p.x, rect, self.side_width(rect)));
         let editing = self.edit.is_some();
         // Selecting text: the left button picks words instead (the middle button still pans).
         // Set a frame before the button goes up, so the release of a hold that started it
@@ -141,6 +155,13 @@ impl App {
         }
     }
 
+    /// How wide the strip on each side is that turns the page: a third of the picture. A video
+    /// keeps only a narrow one around the arrow, since a click on it is mostly meant to pause.
+    fn side_width(&self, rect: Rect) -> f32 {
+        let third = rect.width() / 3.0;
+        if self.current().is_some_and(|p| crate::video::is_video(p)) { VIDEO_SIDE.min(third) } else { third }
+    }
+
     /// A small triangle on the side the mouse is on, when clicking there turns the page. It's
     /// black or white, whichever shows up on what's under it.
     fn side_arrow(&self, ctx: &egui::Context, resp: &egui::Response, rect: Rect, painter: &egui::Painter) {
@@ -151,11 +172,11 @@ impl App {
             return;
         }
         ctx.request_repaint_after_secs(wait - idle);
-        let third = rect.width() / 3.0;
-        let right = p.x > rect.right() - third;
-        if !right && p.x > rect.left() + third {
-            return;
-        }
+        let right = match zone_of(p.x, rect, self.side_width(rect)) {
+            0 => false,
+            2 => true,
+            _ => return,
+        };
         let forward = right != self.settings.rtl;
         if !(if forward { self.index + 1 < self.files.len() } else { self.index > 0 }) {
             return;
@@ -606,6 +627,14 @@ pub fn draw_loading(painter: &egui::Painter, center: Pos2, time: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_turns_only_at_its_edges() {
+        let rect = Rect::from_min_size(Pos2::new(10.0, 0.0), Vec2::new(900.0, 500.0));
+        // A picture: thirds. A video: the strip by the arrow, and the rest is for pausing.
+        assert_eq!([20.0, 300.0, 320.0, 700.0, 909.0, 910.0].map(|x| zone_of(x, rect, 300.0)), [0, 0, 1, 2, 2, 2]);
+        assert_eq!([20.0, 81.0, 83.0, 300.0, 837.0, 839.0].map(|x| zone_of(x, rect, VIDEO_SIDE)), [0, 0, 1, 1, 1, 2]);
+    }
 
     fn positions(tile: Rect, turns: u8) -> Vec<Pos2> {
         let dest = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0));

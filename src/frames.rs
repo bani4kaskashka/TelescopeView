@@ -892,6 +892,23 @@ fn fit_texture(img: &RgbImage, side: u32) -> ColorImage {
     ColorImage::from_rgb([nw as usize, nh as usize], small.as_raw())
 }
 
+/// Saves the video frame the player has on screen as a PNG. `shown` is written as it is.
+/// `refetch` (see `Player::shown`) is for a video that plays scaled down: that one frame is
+/// decoded again at full size, from the key frame before it.
+pub fn save_shown(path: &Path, shown: &ColorImage, refetch: Option<video::Refetch>, target: &Path) -> Result<(), String> {
+    let image = match refetch {
+        Some(video::Refetch { from, fps, seekable }) => {
+            let near = Some(from - REORDER as f64 / fps).filter(|&seek| seek > 0.0 && seekable);
+            decode_frame(path, Locate { near, from, until: from + 1.0 / fps + 0.002 })?
+        }
+        None => {
+            let rgb = shown.pixels.iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
+            RgbImage::from_raw(shown.size[0] as u32, shown.size[1] as u32, rgb).ok_or("no frame")?
+        }
+    };
+    write_image(&image, target, false, 0)
+}
+
 /// Encoded in memory first, so a full disk is an error rather than half a file.
 fn write_image(img: &RgbImage, path: &Path, jpeg: bool, quality: u8) -> Result<(), String> {
     use image::ImageEncoder;
@@ -922,7 +939,7 @@ fn fit(content: Vec2, area: Vec2) -> Vec2 {
 }
 
 /// Down to the millisecond: `clock` stops at seconds, and frames are shorter than that.
-fn fmt_time(t: f64) -> String {
+pub fn fmt_time(t: f64) -> String {
     let ms = (t.max(0.0) * 1000.0).round() as u64;
     let (h, m, s, ms) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
     if h > 0 { format!("{h}:{m:02}:{s:02}.{ms:03}") } else { format!("{m:02}:{s:02}.{ms:03}") }

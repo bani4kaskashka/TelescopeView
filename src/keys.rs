@@ -57,6 +57,7 @@ pub enum Action {
     Reload,
     SelectText,
     CopyText,
+    SaveFrame,
     Close,
 }
 
@@ -136,6 +137,7 @@ pub const DEFS: [Def; COUNT] = [
     def(A::Reload, "reload", "Reload the folder", &["F5"]),
     def(A::SelectText, "select_text", "Select text in the picture", &["Shift+T"]),
     def(A::CopyText, "copy_text", "Copy the selected text", &["Ctrl+T"]),
+    def(A::SaveFrame, "save_frame", "Save the video frame on screen", &["C"]),
     def(A::Close, "close", "Close the window", &["Ctrl+W", "Ctrl+Q"]),
 ];
 

@@ -928,8 +928,13 @@ impl App {
         if menu_item(ui, "Find duplicates…", "") {
             self.ask_twins();
         }
-        if self.frames_video().is_some() && menu_item(ui, "Pick a frame…", "") {
-            self.open_frames(&ctx);
+        if self.frames_video().is_some() {
+            if menu_item(ui, "Save this frame", &self.keymap.text(Action::SaveFrame)) {
+                self.save_frame(&ctx);
+            }
+            if menu_item(ui, "Pick a frame…", "") {
+                self.open_frames(&ctx);
+            }
         }
         ui.menu_button("Sort by", |ui| {
             let mut changed = false;
@@ -941,15 +946,28 @@ impl App {
                 (SortBy::Type, "Type"),
                 (SortBy::Random, "Random"),
             ];
+            let follow = self.settings.folder_order;
+            if cfg!(windows) {
+                let tip = "The order of the Explorer window the folder is open in. Folders that aren't open in one use the sort below; picking one here turns this off.";
+                if ui.add(egui::Button::selectable(follow, FOLDER_ORDER)).on_hover_text(tip).clicked() {
+                    self.settings.folder_order = !follow;
+                    self.ask_window = true;
+                    changed = true;
+                }
+                ui.separator();
+            }
+            // A sort picked by hand is wanted now, so it stops following the window.
             for &(sort, label) in sorts {
-                if ui.add(egui::Button::selectable(self.settings.sort == sort, label)).clicked() {
+                if ui.add(egui::Button::selectable(!follow && self.settings.sort == sort, label)).clicked() {
                     self.settings.sort = sort;
+                    self.settings.folder_order = false;
                     changed = true;
                 }
             }
             ui.separator();
             if ui.add(egui::Button::selectable(self.settings.sort_desc, "Reverse order")).clicked() {
                 self.settings.sort_desc = !self.settings.sort_desc;
+                self.settings.folder_order = false;
                 changed = true;
             }
             if changed {
@@ -1297,6 +1315,15 @@ impl App {
                 }
                 check(ui, &mut self.settings.resume, "Reopen folders where I left off", "");
                 ui.add_space(6.0);
+                if cfg!(windows) {
+                    let mut follow = self.settings.folder_order;
+                    check(ui, &mut follow, FOLDER_ORDER, "");
+                    if follow != self.settings.folder_order {
+                        self.settings.folder_order = follow;
+                        self.ask_window = true;
+                        resort = true;
+                    }
+                }
                 let mut sort = self.settings.sort;
                 choice(
                     ui,
@@ -1316,6 +1343,7 @@ impl App {
                 if sort != self.settings.sort || desc != self.settings.sort_desc {
                     self.settings.sort = sort;
                     self.settings.sort_desc = desc;
+                    self.settings.folder_order = false;
                     resort = true;
                 }
             }
@@ -1446,7 +1474,7 @@ impl App {
                 check(ui, &mut self.settings.page_number_fullscreen, "Page number in the corner in fullscreen", "");
             }
             P::Files => {
-                check(ui, &mut self.settings.confirm_delete, "Ask before deleting", &self.keymap.text(Action::Delete));
+                check(ui, &mut self.settings.ask_before_delete, "Ask before deleting", &self.keymap.text(Action::Delete));
                 ui.horizontal(|ui| {
                     let n = self.settings.history.len();
                     if ui.add_enabled(n > 0, egui::Button::new("Clear the Continue list")).clicked() {
@@ -1708,6 +1736,33 @@ impl App {
         self.frames = Some(crate::frames::Picker::new(ctx, path, at));
     }
 
+    /// Saves the video frame on screen as a PNG beside the video, without opening the picker:
+    /// nothing before it is decoded.
+    pub fn save_frame(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.frames_video() else { return };
+        let Some((frame, at, refetch)) = self.video.as_ref().filter(|v| v.path == path).and_then(|v| v.shown()) else {
+            return;
+        };
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = format!("{stem}_{}.png", crate::frames::fmt_time(at).replace(':', "-"));
+        let target = crate::frames::unique_path(path.with_file_name(name));
+        let (tx, ctx) = (self.frame_saves.0.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::frames::save_shown(&path, &frame, refetch, &target).map(|()| target));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Once a frame: says which frames got saved.
+    pub fn pump_frame_saves(&mut self) {
+        while let Ok(saved) = self.frame_saves.1.try_recv() {
+            match saved {
+                Ok(path) => self.toast(format!("Saved {}", files::file_name(&path))),
+                Err(e) => self.toast(format!("Couldn't save the frame: {e}")),
+            }
+        }
+    }
+
     /// The frame picker, over the whole window.
     pub fn draw_frames(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(picker) = &mut self.frames else { return };
@@ -1752,6 +1807,11 @@ impl App {
                 frame.show(ui, |ui| {
                     ui.label(RichText::new(format!("Delete {}?", files::file_name(&path))).size(16.0));
                     ui.label(dim(if cfg!(windows) { "It goes to the Recycle Bin." } else { "It goes to the Trash." }));
+                    ui.add_space(6.0);
+                    let mut remember = ui.data(|d| d.get_temp::<bool>(remember_id()).unwrap_or(false));
+                    if ui.checkbox(&mut remember, "Don't ask again").changed() {
+                        ui.data_mut(|d| d.insert_temp(remember_id(), remember));
+                    }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button("Delete  (Enter)").clicked() {
@@ -1763,13 +1823,20 @@ impl App {
                     });
                 });
             });
-        match answer {
-            Some(true) => {
-                self.confirm_delete = None;
-                self.delete_now(ctx, path);
+        if let Some(yes) = answer {
+            self.answer_delete(ctx, path, yes);
+        }
+    }
+
+    /// Delete (Enter) or Keep (Esc). "Don't ask again" counts only for Delete; Settings has it too.
+    pub fn answer_delete(&mut self, ctx: &egui::Context, path: std::path::PathBuf, yes: bool) {
+        self.confirm_delete = None;
+        let remember = ctx.data_mut(|d| d.remove_temp::<bool>(remember_id())).unwrap_or(false);
+        if yes {
+            if remember {
+                self.settings.ask_before_delete = false;
             }
-            Some(false) => self.confirm_delete = None,
-            None => {}
+            self.delete_now(ctx, path);
         }
     }
 
@@ -2154,4 +2221,11 @@ fn menu_button<'a>(label: &'a str, shortcut: &'a str) -> egui::Button<'a> {
 
 fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str) -> bool {
     ui.add(menu_button(label, shortcut)).clicked()
+}
+
+const FOLDER_ORDER: &str = "Same order as the folder's window";
+
+/// The "Don't ask again" tick in the delete box, kept by egui between frames.
+fn remember_id() -> egui::Id {
+    egui::Id::new("confirm-delete-remember")
 }
