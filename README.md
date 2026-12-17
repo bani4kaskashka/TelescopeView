@@ -90,7 +90,7 @@ Every build comes for both x64 (Intel / AMD) and ARM64, as an installer or as a 
 | **Linux** | `telescopeview_<version>-1_amd64.deb`<br>`telescopeview_<version>-1_arm64.deb` | `TelescopeView-<version>-linux-x64.zip`<br>`TelescopeView-<version>-linux-arm64.zip`<br>Run `telescopeview`, or `./install.sh` for a menu entry (`./uninstall.sh` removes it). |
 
 - **Videos work out of the box** on Windows and Linux: the installers and zips carry a portable
-  ffmpeg, which is why the Windows download is about 73 MB. The `.deb` uses your distribution's
+  ffmpeg, which is why the Windows download is 60 to 85 MB. The `.deb` uses your distribution's
   ffmpeg. On a Mac, install it once with `brew install ffmpeg`.
 - **Not code-signed yet.** On Windows, SmartScreen asks once: choose **More info**, then
   **Run anyway**. On a Mac, right-click the app and choose **Open** the first time.
