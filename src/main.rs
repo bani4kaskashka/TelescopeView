@@ -39,6 +39,8 @@ fn main() -> eframe::Result {
     {
         return Ok(());
     }
+    // Decoding starts now, while the window and the graphics driver are still on their way.
+    let early = initial.as_deref().and_then(loader::Early::start);
     migrate_settings();
     // Show up in "Open with" and Default apps. Done off the UI thread; it's a few registry writes.
     std::thread::spawn(system::register_if_needed);
@@ -46,8 +48,8 @@ fn main() -> eframe::Result {
     // first way of drawing doesn't start, try the other one.
     let first = renderer();
     let second = if first == eframe::Renderer::Glow { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow };
-    run(first, initial.clone()).or_else(|first_error| {
-        run(second, initial).inspect_err(|second_error| {
+    run(first, initial.clone(), early).or_else(|first_error| {
+        run(second, initial, None).inspect_err(|second_error| {
             // There's no console to show this on, so without this the app would just not appear.
             let name = app::APP_NAME;
             rfd::MessageDialog::new()
@@ -61,7 +63,7 @@ fn main() -> eframe::Result {
     })
 }
 
-fn run(renderer: eframe::Renderer, initial: Option<PathBuf>) -> eframe::Result {
+fn run(renderer: eframe::Renderer, initial: Option<PathBuf>, early: Option<loader::Early>) -> eframe::Result {
     // A window coming back maximized (or full screen) from last time: winit maximizes a new
     // window with ShowWindow, which puts it on screen even though eframe asks for it hidden, a
     // blank white window before the app can cloak it. So it's made plain here and maximized
@@ -101,7 +103,7 @@ fn run(renderer: eframe::Renderer, initial: Option<PathBuf>) -> eframe::Result {
             options,
             Box::new(move |cc| {
                 app_started.set(true);
-                Ok(Box::new(app::App::new(cc, initial, restore.get())))
+                Ok(Box::new(app::App::new(cc, initial, early, restore.get())))
             }),
         )
     }))

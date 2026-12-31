@@ -6,6 +6,29 @@ All notable changes to TelescopeView are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0]
+
+### Changed
+- On a video ← and → skip 5 seconds and ↑ ↓ change the volume; they never open another file while
+  it's still going. After its end → goes on as usual, and PgUp / PgDn always turn.
+- A video always fills the window, and fits it again when the window changes or goes fullscreen.
+  Zooming in or out stops at the size that fits.
+- C no longer saves the video frame on screen until it's switched on in Settings, Viewing.
+- The ... menu is much shorter: the rest moved into Picture, File and Tools. Chapters is now
+  called Folders. Make default is in Settings, Window.
+- Settings has seven pages instead of eleven, and fits any window size.
+
+### Removed
+- The page number in the corner in fullscreen.
+
+### Fixed
+- Opening a file took about 0.3 seconds longer than needed when no window was open, and the
+  picture or video only started loading once the window was ready.
+- Videos with pixels that aren't square (DVDs, some TV recordings) were shown squeezed.
+- The screen could go to sleep during a video, and a slideshow cut videos off.
+- The toolbar's zoom slider lay over the buttons in a narrow window.
+- Settings and the shortcut list could open on top of each other.
+
 ## [1.2.1]
 
 ### Fixed
@@ -133,7 +156,8 @@ The first release.
 - One window: files opened while TelescopeView is running show up in the open window.
 - Windows "Open with" and Default apps registration, for the current user only.
 
-[Unreleased]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/bani4kaskashka/TelescopeView/compare/v1.0.0...v1.1.0

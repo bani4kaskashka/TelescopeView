@@ -548,22 +548,34 @@ pub fn keep_order(files: &mut [PathBuf], known: &[PathBuf]) {
     files.sort_by_cached_key(|p| place.get(&key(p)).copied().unwrap_or(usize::MAX));
 }
 
-/// The files of `dir` in the order an open Explorer window shows them (its sort, its groups),
-/// or `None` when no window has that folder open. Asked on a thread of its own and given half
-/// a second, so a stuck Explorer can't hold the picture up.
-#[cfg(windows)]
-pub fn window_order(dir: &Path) -> Option<Vec<PathBuf>> {
+/// An answer on its way from Explorer, see `ask_window_order`.
+pub struct WindowOrder {
+    rx: std::sync::mpsc::Receiver<Option<Vec<PathBuf>>>,
+    asked: std::time::Instant,
+}
+
+/// Asks for the files of `dir` in the order an open Explorer window shows them (its sort, its
+/// groups), on a thread of its own.
+pub fn ask_window_order(dir: &Path) -> WindowOrder {
     let (tx, rx) = std::sync::mpsc::channel();
     let dir = dir.to_path_buf();
     std::thread::spawn(move || {
-        let _ = tx.send(unsafe { explorer_order(&dir) });
+        #[cfg(windows)]
+        let order = unsafe { explorer_order(&dir) };
+        #[cfg(not(windows))]
+        let order = { let _ = dir; None };
+        let _ = tx.send(order);
     });
-    rx.recv_timeout(std::time::Duration::from_millis(500)).ok().flatten()
+    WindowOrder { rx, asked: std::time::Instant::now() }
 }
 
-#[cfg(not(windows))]
-pub fn window_order(_: &Path) -> Option<Vec<PathBuf>> {
-    None
+impl WindowOrder {
+    /// `None` when no window has that folder open. Given half a second from when it was asked,
+    /// so a stuck Explorer can't hold the picture up.
+    pub fn wait(self) -> Option<Vec<PathBuf>> {
+        let left = std::time::Duration::from_millis(500).saturating_sub(self.asked.elapsed());
+        self.rx.recv_timeout(left).ok().flatten()
+    }
 }
 
 #[cfg(windows)]

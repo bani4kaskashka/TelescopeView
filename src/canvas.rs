@@ -38,6 +38,11 @@ impl App {
         let ctx = ui.ctx().clone();
         let resp = ui.interact(rect, ui.id().with("canvas"), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
+        let playing = self.current().is_some_and(|p| crate::video::is_video(p));
+        // A video fits the window again whenever the window changes (into fullscreen, say).
+        if playing && self.view_size != rect.size() {
+            self.zoom = None;
+        }
         self.view_size = rect.size();
         self.ppp = ctx.pixels_per_point();
 
@@ -111,7 +116,6 @@ impl App {
         // Wheel: zooms around the cursor. Set in Settings, it scrolls a page taller than the
         // window and turns the page at its ends instead (a video always zooms);
         // a page that fits just turns. Ctrl+wheel (or a pinch) always zooms.
-        let playing = self.current().is_some_and(|p| crate::video::is_video(p));
         if wheel && (!self.settings.wheel_turns || playing || editing) {
             let step = self.settings.zoom_step.max(1.01);
             self.wheel_zoom *= step.powf(wheel_lines) * (wheel_points / 200.0 * step.ln() / 0.2).exp();
@@ -259,11 +263,13 @@ impl App {
             parts.reverse();
         }
         let natural = Vec2::new(parts.iter().map(|p| p.2.x).sum(), first.y);
+        // A video always fills the window, whatever pictures are set to.
+        let is_video = crate::video::is_video(&shown_path);
         let fit = match self.settings.fit {
-            Fit::Page => (rect.width() / natural.x).min(rect.height() / natural.y),
-            Fit::Width => rect.width() / natural.x,
+            Fit::Width if !is_video => rect.width() / natural.x,
+            _ => (rect.width() / natural.x).min(rect.height() / natural.y),
         };
-        let fit = if self.settings.enlarge_small { fit } else { fit.min(1.0) };
+        let fit = if self.settings.enlarge_small || is_video { fit } else { fit.min(1.0) };
         let floor = min_zoom(rect.size(), natural, fit);
         let mut zoom = self.zoom.unwrap_or(fit).max(floor);
 
@@ -292,11 +298,15 @@ impl App {
             zoom = 1.0;
             self.pan = Vec2::new(0.0, f32::INFINITY);
         } else if factor != 1.0 {
+            // Zooming a video out stops where it fits.
+            let floor = if is_video { fit.min(zoom) } else { floor };
             let new_zoom = (zoom * factor).clamp(floor, MAX_ZOOM);
+            let fits = lands_on_fit(zoom, new_zoom, fit);
+            let new_zoom = if fits { fit } else { new_zoom };
             let center = rect.center() + self.pan;
             let offset = (center - anchor) * (new_zoom / zoom);
             self.pan = anchor + offset - rect.center();
-            self.zoom = Some(new_zoom);
+            self.zoom = (!fits).then_some(new_zoom);
             zoom = new_zoom;
         }
 
@@ -543,6 +553,13 @@ fn min_zoom(view: Vec2, natural: Vec2, fit: f32) -> f32 {
     (whole * 0.5).min(fit).min(1.0)
 }
 
+/// Whether zooming `from` -> `to` reaches or passes the size that fits: it stops there, as the
+/// steps would otherwise jump from just too small to just too big.
+fn lands_on_fit(from: f32, to: f32, fit: f32) -> bool {
+    let near = |z: f32| (z / fit - 1.0).abs() < 0.001;
+    near(to) || (!near(from) && (from < fit) != (to < fit))
+}
+
 fn snap(p: Pos2, ppp: f32) -> Pos2 {
     Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp)
 }
@@ -655,6 +672,16 @@ mod tests {
         assert_eq!(min_zoom(view, Vec2::new(800.0, 16000.0), 1.25), 0.025);
         // Small and enlarged to fit: actual size is still allowed.
         assert_eq!(min_zoom(view, Vec2::new(50.0, 50.0), 16.0), 1.0);
+    }
+
+    #[test]
+    fn zooming_stops_at_the_size_that_fits() {
+        assert!(lands_on_fit(0.9, 1.2, 1.0), "past it on the way in");
+        assert!(lands_on_fit(1.2, 0.9, 1.0), "and on the way out");
+        assert!(lands_on_fit(1.25, 1.0, 1.0), "right on it");
+        assert!(!lands_on_fit(1.0, 1.25, 1.0), "leaving it");
+        assert!(!lands_on_fit(1.0, 0.8, 1.0));
+        assert!(!lands_on_fit(1.2, 1.5, 1.0), "nowhere near");
     }
 
     #[test]

@@ -14,11 +14,20 @@ fn port_file() -> PathBuf {
     std::env::temp_dir().join("TelescopeView.port")
 }
 
+/// Whether anyone listens on `port`. Asked by trying to take it, which answers at once:
+/// connecting to a port nobody has makes Windows retry until the timeout, on every launch.
+fn taken(port: u16) -> bool {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err()
+}
+
 /// Asks an open TelescopeView to show `path`. True when it took it (this launch can quit).
 pub fn hand_off(path: &Path) -> bool {
     let Some(port) = std::fs::read_to_string(port_file()).ok().and_then(|s| s.trim().parse::<u16>().ok()) else {
         return false;
     };
+    if !taken(port) {
+        return false;
+    }
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
         return false;
@@ -61,4 +70,18 @@ pub fn listen(ctx: egui::Context, take: Arc<AtomicBool>, open: Arc<Mutex<Option<
         }
     });
     drop(spawned);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_open_window_is_found_and_a_closed_one_is_not() {
+        let window = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = window.local_addr().unwrap().port();
+        assert!(taken(port));
+        drop(window);
+        assert!(!taken(port));
+    }
 }

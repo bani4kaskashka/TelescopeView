@@ -74,6 +74,37 @@ struct Shared {
 pub struct Loader {
     shared: Arc<Shared>,
     rx: Receiver<Decoded>,
+    tx: Sender<Decoded>,
+    ctx: egui::Context,
+}
+
+/// The first file, started before there's a window: the graphics driver takes a quarter of a
+/// second to load, which is enough to have the picture (and its folder's order) ready.
+pub struct Early {
+    pub path: PathBuf,
+    decoded: Receiver<Decoded>,
+    /// The folder and its window's order, see `files::ask_window_order`.
+    pub order: Option<(PathBuf, files::WindowOrder)>,
+}
+
+/// The texture size `Early` decodes for. On a card with less, the picture is decoded again.
+const EARLY_SIDE: u32 = 16384;
+
+impl Early {
+    pub fn start(path: &Path) -> Option<Self> {
+        let path = std::path::absolute(path).ok()?;
+        if !files::is_page(&path) {
+            return None;
+        }
+        let order = path.parent().map(|dir| (dir.to_path_buf(), files::ask_window_order(dir)));
+        let (tx, decoded) = mpsc::channel();
+        let p = path.clone();
+        thread::spawn(move || {
+            let result = decode_safely(&p, EARLY_SIDE, 0);
+            let _ = tx.send(Decoded { path: p, result });
+        });
+        Some(Self { path, decoded, order })
+    }
 }
 
 impl Loader {
@@ -104,7 +135,24 @@ impl Loader {
                 .spawn(move || worker(shared, tx, ctx))
                 .expect("spawn decoder thread");
         }
-        Self { shared, rx }
+        Self { shared, rx, tx, ctx }
+    }
+
+    /// Takes over a decode that began before this loader did, so it isn't done twice.
+    pub fn adopt(&self, early: Early) {
+        let mut s = self.shared.state.lock().unwrap();
+        if s.max_side < EARLY_SIDE {
+            return;
+        }
+        s.in_flight.insert(early.path);
+        drop(s);
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            if let Ok(done) = early.decoded.recv() {
+                let _ = tx.send(done);
+                ctx.request_repaint();
+            }
+        });
     }
 
     /// Replaces the queue with `wanted`, highest priority first. Paths already being decoded
@@ -147,21 +195,26 @@ fn worker(shared: Arc<Shared>, tx: Sender<Decoded>, ctx: egui::Context) {
                 s = shared.wake.wait(s).unwrap();
             }
         };
-        // A decoder bug on one odd file must not kill the thread (its path would then stay
-        // "in flight" forever); it just becomes an error for that image.
-        let mut result = std::panic::catch_unwind(|| {
-            let img = decode(&path, max_side)?;
-            Ok(if thumb > 0 { shrink(img, thumb) } else { img })
-        })
-        .unwrap_or_else(|_| Err("decoder crashed on this file".to_owned()));
-        if let Ok(img) = &mut result {
-            img.has_alpha = has_alpha(img);
-        }
+        let result = decode_safely(&path, max_side, thumb);
         if tx.send(Decoded { path, result }).is_err() {
             return;
         }
         ctx.request_repaint();
     }
+}
+
+/// A decoder bug on one odd file must not kill the thread (its path would then stay
+/// "in flight" forever); it just becomes an error for that image.
+fn decode_safely(path: &Path, max_side: u32, thumb: u32) -> Result<Image, String> {
+    let mut result = std::panic::catch_unwind(|| {
+        let img = decode(path, max_side)?;
+        Ok(if thumb > 0 { shrink(img, thumb) } else { img })
+    })
+    .unwrap_or_else(|_| Err("decoder crashed on this file".to_owned()));
+    if let Ok(img) = &mut result {
+        img.has_alpha = has_alpha(img);
+    }
+    result
 }
 
 /// The first frame, scaled down to fit `side` pixels, as one small tile.

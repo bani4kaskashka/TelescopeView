@@ -120,19 +120,6 @@ impl App {
         if self.edit.as_ref().is_some_and(|e| e.confirm_leave) {
             self.confirm_leave_box(ctx);
         }
-        if fullscreen && has_pages && self.settings.page_number_fullscreen && !self.bars_visible(ctx) {
-            let text = format!("{} / {}", self.index + 1, self.files.len());
-            let r = ctx.content_rect();
-            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("page-no")));
-            let galley = painter.layout_no_wrap(text, FontId::monospace(13.0), theme::text());
-            let at = r.right_bottom() - galley.size() - Vec2::new(16.0, 12.0);
-            painter.rect_filled(
-                Rect::from_min_size(at, galley.size()).expand2(Vec2::new(8.0, 4.0)),
-                0.0,
-                theme::bar_overlay(),
-            );
-            painter.galley(at, galley, theme::text());
-        }
         if self.offer_default
             && (self.default_menu || !fullscreen && self.started.elapsed() > std::time::Duration::from_secs(4))
         {
@@ -168,10 +155,16 @@ impl App {
 
             if nav {
                 separator(ui);
-                if icon_button(ui, &self.icons.prev.clone(), "Previous  (←)", false, has_pages).clicked() {
+                // On a video the arrows skip through it instead.
+                let (prev, next) = if self.video.is_some() {
+                    (self.keymap.tip("Previous", Action::Previous), self.keymap.tip("Next", Action::Next))
+                } else {
+                    ("Previous  (←)".to_owned(), "Next  (→)".to_owned())
+                };
+                if icon_button(ui, &self.icons.prev.clone(), &prev, false, has_pages).clicked() {
                     self.step(&ctx, -1);
                 }
-                if icon_button(ui, &self.icons.next.clone(), "Next  (→)", false, has_pages).clicked() {
+                if icon_button(ui, &self.icons.next.clone(), &next, false, has_pages).clicked() {
                     self.step(&ctx, 1);
                 }
             }
@@ -279,6 +272,7 @@ impl App {
                 let tip = self.keymap.tip("Settings", Action::Settings);
                 if icon_button(ui, &self.icons.settings.clone(), &tip, settings, true).clicked() {
                     self.show_settings = !settings;
+                    self.show_help = false;
                 }
                 if self.button_on("fullscreen") {
                     let fs = is_fullscreen(&ctx);
@@ -343,7 +337,7 @@ impl App {
                     ui.add_space(12.0);
                     self.zoom_control(ui);
                     ui.add_space(12.0);
-                    if self.button_on("name") {
+                    if self.button_on("name") && ui.available_width() > 40.0 {
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             if let Some(p) = self.current() {
                                 ui.add(
@@ -375,7 +369,8 @@ impl App {
         let Some(z) = self.effective_zoom else {
             return;
         };
-        if !self.button_on("zoom") {
+        // In a narrow window the buttons come first: no room left, no zoom number or slider.
+        if !self.button_on("zoom") || ui.available_width() < 55.0 {
             return;
         }
         ui.add_space(4.0);
@@ -396,6 +391,9 @@ impl App {
                 self.zoom_request = Some(1.0);
             }
             ui.ctx().request_repaint();
+        }
+        if ui.available_width() < 130.0 {
+            return;
         }
         ui.add_space(6.0);
         let mut value = z;
@@ -741,21 +739,21 @@ impl App {
         }
     }
 
-    /// The folders and archives next to the open one, to jump between chapters.
-    fn chapters_menu(&mut self, ui: &mut egui::Ui) {
+    /// The folders and archives next to the open one, to jump between them.
+    fn folders_menu(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ui.set_min_width(280.0);
-        let list = self.chapter_list();
+        let list = self.sibling_list();
         if list.is_empty() {
             ui.label(dim("No other folders here"));
             return;
         }
         egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-            for chapter in list {
-                let here = self.dir.as_ref() == Some(&chapter);
-                let resp = ui.add(egui::Button::selectable(here, files::file_name(&chapter)).truncate());
+            for folder in list {
+                let here = self.dir.as_ref() == Some(&folder);
+                let resp = ui.add(egui::Button::selectable(here, files::file_name(&folder)).truncate());
                 if resp.clicked() && !here {
-                    self.open_folder(&ctx, chapter, Start::Resume);
+                    self.open_folder(&ctx, folder, Start::Resume);
                     ui.close();
                 }
             }
@@ -816,11 +814,14 @@ impl App {
         }
     }
 
-    /// The "more" menu, also on right-click over the image.
+    /// The "more" menu, also on right-click over the image: what's used every day, and the rest
+    /// in groups.
     pub fn actions_menu(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        ui.set_min_width(250.0);
+        ui.set_min_width(230.0);
         let has_pages = !self.files.is_empty();
+        // Changing the file itself: only for real files, not pages inside archives.
+        let real = self.current_file().is_some();
         ui.add_enabled_ui(has_pages, |ui| {
             if self.picked_text().is_some() && menu_item(ui, "Copy text", &self.keymap.text(Action::CopyText)) {
                 self.copy_picked_text(&ctx);
@@ -828,85 +829,31 @@ impl App {
             if menu_item(ui, "Copy image", &self.keymap.text(Action::CopyImage)) {
                 self.copy_image(&ctx);
             }
-            if menu_item(ui, "Copy path", &self.keymap.text(Action::CopyPath)) {
-                self.copy_path(&ctx);
-            }
-            if menu_item(ui, "Copy the file", &self.keymap.text(Action::CopyFile)) {
-                self.copy_file();
-            }
-            let select = if self.text.is_some() { "Stop selecting text" } else { "Select text" };
-            if ui.add_enabled(self.edit.is_none(), menu_button(select, &self.keymap.text(Action::SelectText))).clicked() {
-                self.toggle_text_select();
-            }
             if menu_item(ui, SHOW_IN_FOLDER, &self.keymap.text(Action::ShowInFolder)) {
                 self.show_in_explorer();
             }
-            ui.menu_button("Set as", |ui| {
-                ui.set_min_width(200.0);
-                if menu_item(ui, "Desktop background", "") {
-                    self.set_wallpaper(&ctx);
-                    ui.close();
-                }
-                if cfg!(windows) && menu_item(ui, "Lock screen", "") {
-                    self.set_lock_screen(&ctx);
-                    ui.close();
-                }
-            });
-            ui.separator();
-            // Changing the file itself: only for real files, not pages inside archives.
-            let real = self.current_file().is_some();
             ui.add_enabled_ui(real, |ui| {
                 if menu_item(ui, "Rename…", &self.keymap.text(Action::Rename)) {
                     self.start_rename();
-                }
-                let turned = self.current_rotation() != 0;
-                let key = self.keymap.text(Action::SaveTurn);
-                if ui.add_enabled(turned, menu_button("Save rotation / flip to file", &key)).clicked() {
-                    self.save_rotation(&ctx);
                 }
                 if menu_item(ui, "Delete", &self.keymap.text(Action::Delete)) {
                     self.delete_current(&ctx);
                 }
             });
-            ui.menu_button("More file actions", |ui| {
-                if menu_item(ui, "Copy to folder…", "") {
-                    self.copy_or_move_to(&ctx, false);
-                }
-                ui.add_enabled_ui(real, |ui| {
-                    if menu_item(ui, "Move to folder…", "") {
-                        self.copy_or_move_to(&ctx, true);
-                    }
-                    // Windows' own shell verbs.
-                    if cfg!(windows) {
-                        ui.separator();
-                        if menu_item(ui, "Open with…", "") {
-                            self.open_with();
-                        }
-                        if menu_item(ui, "Edit", "") {
-                            self.shell_verb("edit");
-                        }
-                        if menu_item(ui, "Print…", "") {
-                            self.shell_verb("print");
-                        }
-                    }
-                });
-                if cfg!(windows) {
-                    ui.add_enabled_ui(real, |ui| {
-                        if menu_item(ui, "Properties", "") {
-                            self.shell_verb("properties");
-                        }
-                    });
-                }
-            });
             ui.separator();
-            ui.menu_button("Rotate and flip", |ui| self.turn_menu(ui));
-            let can_edit = self.can_edit(self.index);
-            if ui.add_enabled(can_edit, menu_button("Edit the picture…", &self.keymap.text(Action::Edit))).clicked() {
-                self.start_edit(&ctx, self.index);
+            if self.frames_video().is_some() {
+                if menu_item(ui, "Save this frame", &self.keymap.text(Action::SaveFrame)) {
+                    self.save_frame(&ctx);
+                }
+                if menu_item(ui, "Pick a frame…", "") {
+                    self.open_frames(&ctx);
+                }
+            } else {
+                let can_edit = self.can_edit(self.index);
+                if ui.add_enabled(can_edit, menu_button("Edit…", &self.keymap.text(Action::Edit))).clicked() {
+                    self.start_edit(&ctx, self.index);
+                }
             }
-            ui.add_enabled_ui(self.enlarge_size().is_some(), |ui| {
-                ui.menu_button("Save an enlarged copy", |ui| self.enlarge_menu(ui));
-            });
             if self.anim_state().is_some() {
                 let paused = self.anim_pause.is_some();
                 let key = self.keymap.text(Action::Pause);
@@ -914,80 +861,135 @@ impl App {
                     self.toggle_pause();
                 }
             }
-            if menu_item(ui, "Go to page…", &self.keymap.text(Action::GoTo)) {
-                self.goto = Some(String::new());
-            }
-            if menu_item(ui, "Reload", &self.keymap.text(Action::Reload)) {
-                self.reload(&ctx);
-            }
+            ui.menu_button("Picture", |ui| self.picture_menu(ui));
+            ui.menu_button("File", |ui| self.file_menu(ui, real));
         });
+        ui.separator();
         ui.add_enabled_ui(has_pages, |ui| {
-            ui.menu_button("Chapters", |ui| self.chapters_menu(ui));
+            ui.menu_button("Folders", |ui| self.folders_menu(ui));
         });
         ui.menu_button("Bookmarks", |ui| self.bookmarks_menu(ui));
-        if menu_item(ui, "Find duplicates…", "") {
-            self.ask_twins();
-        }
-        if self.frames_video().is_some() {
-            if menu_item(ui, "Save this frame", &self.keymap.text(Action::SaveFrame)) {
-                self.save_frame(&ctx);
-            }
-            if menu_item(ui, "Pick a frame…", "") {
-                self.open_frames(&ctx);
-            }
-        }
-        ui.menu_button("Sort by", |ui| {
-            let mut changed = false;
-            let sorts: &[(SortBy, &str)] = &[
-                (SortBy::Name, "Name"),
-                (SortBy::Modified, "Date modified"),
-                (SortBy::Created, "Date created"),
-                (SortBy::Size, "Size"),
-                (SortBy::Type, "Type"),
-                (SortBy::Random, "Random"),
-            ];
-            let follow = self.settings.folder_order;
-            if cfg!(windows) {
-                let tip = "The order of the Explorer window the folder is open in. Folders that aren't open in one use the sort below; picking one here turns this off.";
-                if ui.add(egui::Button::selectable(follow, FOLDER_ORDER)).on_hover_text(tip).clicked() {
-                    self.settings.folder_order = !follow;
-                    self.ask_window = true;
-                    changed = true;
+        ui.menu_button("Sort by", |ui| self.sort_menu(ui));
+        ui.menu_button("Tools", |ui| {
+            ui.set_min_width(210.0);
+            ui.add_enabled_ui(has_pages, |ui| {
+                if menu_item(ui, "Go to page…", &self.keymap.text(Action::GoTo)) {
+                    self.goto = Some(String::new());
                 }
-                ui.separator();
-            }
-            // A sort picked by hand is wanted now, so it stops following the window.
-            for &(sort, label) in sorts {
-                if ui.add(egui::Button::selectable(!follow && self.settings.sort == sort, label)).clicked() {
-                    self.settings.sort = sort;
-                    self.settings.folder_order = false;
-                    changed = true;
+                if menu_item(ui, "Reload", &self.keymap.text(Action::Reload)) {
+                    self.reload(&ctx);
                 }
+            });
+            if menu_item(ui, "Paste", &self.keymap.text(Action::Paste)) {
+                self.paste(&ctx);
             }
-            ui.separator();
-            if ui.add(egui::Button::selectable(self.settings.sort_desc, "Reverse order")).clicked() {
-                self.settings.sort_desc = !self.settings.sort_desc;
-                self.settings.folder_order = false;
-                changed = true;
+            if menu_item(ui, "Find duplicates…", "") {
+                self.ask_twins();
             }
-            if changed {
-                self.resort(&ctx);
+            if menu_item(ui, "Keyboard shortcuts", &self.keymap.text(Action::Help)) {
+                self.show_help = true;
+                self.show_settings = false;
             }
         });
         ui.separator();
-        if menu_item(ui, "Paste", &self.keymap.text(Action::Paste)) {
-            self.paste(&ctx);
-        }
         if menu_item(ui, "Settings…", &self.keymap.text(Action::Settings)) {
             self.show_settings = true;
+            self.show_help = false;
         }
-        if menu_item(ui, "Keyboard shortcuts", &self.keymap.text(Action::Help)) {
-            self.show_help = true;
+    }
+
+    /// Turning the picture, and what can be made from it.
+    fn picture_menu(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.turn_menu(ui);
+        ui.separator();
+        let select = if self.text.is_some() { "Stop selecting text" } else { "Select text" };
+        if ui.add_enabled(self.edit.is_none(), menu_button(select, &self.keymap.text(Action::SelectText))).clicked() {
+            self.toggle_text_select();
         }
-        // macOS takes that from the app bundle instead.
-        if !cfg!(target_os = "macos") && menu_item(ui, "Make default…", "") {
-            self.offer_default = true;
-            self.default_menu = true;
+        ui.add_enabled_ui(self.enlarge_size().is_some(), |ui| {
+            ui.menu_button("Save an enlarged copy", |ui| self.enlarge_menu(ui));
+        });
+        if menu_item(ui, "Set as desktop background", "") {
+            self.set_wallpaper(&ctx);
+        }
+        if cfg!(windows) && menu_item(ui, "Set as lock screen", "") {
+            self.set_lock_screen(&ctx);
+        }
+    }
+
+    /// The file as a file: copying it around, and Windows' own shell verbs.
+    fn file_menu(&mut self, ui: &mut egui::Ui, real: bool) {
+        let ctx = ui.ctx().clone();
+        ui.set_min_width(210.0);
+        if menu_item(ui, "Copy path", &self.keymap.text(Action::CopyPath)) {
+            self.copy_path(&ctx);
+        }
+        if menu_item(ui, "Copy the file", &self.keymap.text(Action::CopyFile)) {
+            self.copy_file();
+        }
+        if menu_item(ui, "Copy to folder…", "") {
+            self.copy_or_move_to(&ctx, false);
+        }
+        ui.add_enabled_ui(real, |ui| {
+            if menu_item(ui, "Move to folder…", "") {
+                self.copy_or_move_to(&ctx, true);
+            }
+            if cfg!(windows) {
+                ui.separator();
+                if menu_item(ui, "Open with…", "") {
+                    self.open_with();
+                }
+                if menu_item(ui, "Edit in another app", "") {
+                    self.shell_verb("edit");
+                }
+                if menu_item(ui, "Print…", "") {
+                    self.shell_verb("print");
+                }
+                if menu_item(ui, "Properties", "") {
+                    self.shell_verb("properties");
+                }
+            }
+        });
+    }
+
+    fn sort_menu(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let mut changed = false;
+        let sorts: &[(SortBy, &str)] = &[
+            (SortBy::Name, "Name"),
+            (SortBy::Modified, "Date modified"),
+            (SortBy::Created, "Date created"),
+            (SortBy::Size, "Size"),
+            (SortBy::Type, "Type"),
+            (SortBy::Random, "Random"),
+        ];
+        let follow = self.settings.folder_order;
+        if cfg!(windows) {
+            let tip = "The order of the Explorer window the folder is open in. Folders that aren't open in one use the sort below; picking one here turns this off.";
+            if ui.add(egui::Button::selectable(follow, FOLDER_ORDER)).on_hover_text(tip).clicked() {
+                self.settings.folder_order = !follow;
+                self.ask_window = true;
+                changed = true;
+            }
+            ui.separator();
+        }
+        // A sort picked by hand is wanted now, so it stops following the window.
+        for &(sort, label) in sorts {
+            if ui.add(egui::Button::selectable(!follow && self.settings.sort == sort, label)).clicked() {
+                self.settings.sort = sort;
+                self.settings.folder_order = false;
+                changed = true;
+            }
+        }
+        ui.separator();
+        if ui.add(egui::Button::selectable(self.settings.sort_desc, "Reverse order")).clicked() {
+            self.settings.sort_desc = !self.settings.sort_desc;
+            self.settings.folder_order = false;
+            changed = true;
+        }
+        if changed {
+            self.resort(&ctx);
         }
     }
 
@@ -1072,8 +1074,10 @@ impl App {
         // The keys that can't be changed, then every shortcut from the table (as set now).
         const FIXED: &[(&str, &str)] = &[
             ("→  ←", "Next / previous image (look around when zoomed in)"),
+            ("→  ←  on a video", "Skip 5 seconds on / back"),
             ("↓  ↑", "Scroll a little, then next"),
-            ("Space  Shift+Space", "Scroll down / up, then next"),
+            ("↓  ↑  on a video", "Volume"),
+            ("Space  Shift+Space", "Scroll down / up, then next (video: pause)"),
             ("Wheel", "Scroll, then next image"),
             ("Ctrl+wheel", "Zoom (strip: column width)"),
             ("Drag", "Pan"),
@@ -1145,103 +1149,96 @@ impl App {
         if change {
             self.show_help = false;
             self.show_settings = true;
+            self.settings_page = crate::app::SettingsPage::Shortcuts;
         }
     }
 
     /// Everything that can be switched: the categories down the left, one at a time on the right.
+    /// In a small window the categories sit above instead.
     fn settings_panel(&mut self, ctx: &egui::Context) {
         use crate::app::SettingsPage as P;
-        const SIDEBAR: f32 = 200.0;
+        const SIDEBAR: f32 = 170.0;
+        const PAD: f32 = 18.0;
         const PAGES: &[(P, &str)] = &[
             (P::Viewing, "Viewing"),
-            (P::Browsing, "Folders and order"),
-            (P::Comics, "Comics"),
-            (P::Thumbnails, "Thumbnails"),
-            (P::Slideshow, "Slideshow"),
+            (P::Folders, "Folders"),
             (P::Look, "Look"),
             (P::Window, "Window"),
-            (P::Files, "Files"),
             (P::Performance, "Performance"),
             (P::Toolbar, "Toolbar"),
             (P::Shortcuts, "Shortcuts"),
         ];
-        let screen = ctx.content_rect();
         let mut open = true;
         let mut resort = false;
-        // Fixed size and opaque: it sits over whatever is open and must stay readable.
-        let size = Vec2::new(860.0f32.min(screen.width() - 40.0), (screen.height() - 90.0).clamp(240.0, 640.0));
+        // Follows the window. Opaque: it sits over whatever is open and must stay readable.
+        let mut room = ctx.content_rect();
+        room.min.y += if is_fullscreen(ctx) { 0.0 } else { TOP_BAR_H };
+        let room = room.shrink(12.0);
+        let size = room.size().min(Vec2::new(880.0, 700.0));
+        let panel = Rect::from_center_size(room.center(), size);
+        let narrow = size.x < 620.0;
         egui::Area::new(egui::Id::new("settings"))
-            .fixed_pos(screen.center() - size / 2.0 + Vec2::new(0.0, 12.0))
+            .fixed_pos(panel.min)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                let frame = egui::Frame::NONE.fill(theme::bar()).stroke(Stroke::new(1.0, theme::line()));
-                frame.show(ui, |ui| {
-                    ui.set_width(size.x);
-                    ui.set_height(size.y);
-                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                    ui.horizontal_top(|ui| {
-                        // Categories.
-                        // Each column its own top-down layout (the row around them is sideways).
-                        let column = Layout::top_down_justified(Align::Min);
-                        let list = egui::Frame::NONE.fill(theme::bg()).inner_margin(egui::Margin::symmetric(10, 18));
-                        ui.allocate_ui_with_layout(Vec2::new(SIDEBAR, size.y), column, |ui| {
-                            list.show(ui, |ui| {
-                                ui.set_width(SIDEBAR - 20.0);
-                                ui.set_height(size.y - 36.0);
-                                ui.label(RichText::new("Settings").size(18.0).strong());
-                                ui.add_space(10.0);
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                for &(page, name) in PAGES {
-                                    let on = self.settings_page == page;
-                                    let text = if on { RichText::new(name).color(theme::text()) } else { dim(name) };
-                                    let button = egui::Button::selectable(on, text).min_size(Vec2::new(0.0, 30.0));
-                                    if ui.add(button).clicked() {
-                                        self.settings_page = page;
-                                        self.capturing = None;
-                                    }
-                                }
-                                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                                    let reset = egui::Button::new(dim("Reset all")).frame_when_inactive(false);
-                                    if ui
-                                        .add(reset)
-                                        .on_hover_text("Back to the defaults (keeps history and bookmarks)")
-                                        .clicked()
-                                    {
-                                        self.reset_settings(ui.ctx());
-                                        resort = true;
-                                    }
-                                });
-                            })
-                        });
-                        // The open category.
-                        let pane =
-                            egui::Frame::NONE.inner_margin(egui::Margin { left: 18, right: 18, top: 18, bottom: 18 });
-                        let column = Layout::top_down(Align::Min);
-                        ui.allocate_ui_with_layout(Vec2::new(size.x - SIDEBAR, size.y), column, |ui| {
-                            pane.show(ui, |ui| {
-                                ui.set_width(size.x - SIDEBAR - 36.0);
-                                ui.set_height(size.y - 36.0);
-                                ui.horizontal(|ui| {
-                                    let name = PAGES.iter().find(|p| p.0 == self.settings_page).map_or("", |p| p.1);
-                                    ui.label(RichText::new(name).size(18.0));
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui.add(egui::Button::new("Close").frame_when_inactive(false)).clicked() {
-                                            open = false;
-                                        }
-                                    });
-                                });
-                                ui.add_space(8.0);
-                                egui::ScrollArea::vertical()
-                                    .id_salt(("settings-page", self.settings_page as u8))
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing.y = 8.0;
-                                        resort |= self.settings_body(ui);
-                                    });
-                            })
-                        });
+                // Every part gets its place from `panel`, so nothing inside can stretch it.
+                ui.allocate_rect(panel, Sense::click_and_drag());
+                ui.painter().rect(panel, 0.0, theme::bar(), Stroke::new(1.0, theme::line()), egui::StrokeKind::Inside);
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                let inner = panel.shrink(PAD);
+                let mut body = inner;
+                let pages = |ui: &mut egui::Ui, app: &mut App| {
+                    for &(page, name) in PAGES {
+                        let on = app.settings_page == page;
+                        let text = if on { RichText::new(name).color(theme::text()) } else { dim(name) };
+                        let height = if narrow { 0.0 } else { 30.0 };
+                        if ui.add(egui::Button::selectable(on, text).min_size(Vec2::new(0.0, height))).clicked() {
+                            app.settings_page = page;
+                            app.capturing = None;
+                        }
+                    }
+                };
+                if narrow {
+                    let mut top = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                    top.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
+                    // Room for Close on the right.
+                    top.set_max_width(inner.width() - 70.0);
+                    top.horizontal_wrapped(|ui| pages(ui, self));
+                    body.min.y = top.min_rect().bottom() + 10.0;
+                } else {
+                    let side = Rect::from_min_size(panel.min, Vec2::new(SIDEBAR, size.y)).shrink(1.0);
+                    ui.painter().rect_filled(side, 0.0, theme::bg());
+                    let column = side.shrink2(Vec2::new(10.0, PAD));
+                    let layout = Layout::top_down_justified(Align::Min);
+                    let mut list = ui.new_child(egui::UiBuilder::new().max_rect(column).layout(layout));
+                    list.spacing_mut().item_spacing.y = 2.0;
+                    egui::ScrollArea::vertical().show(&mut list, |ui| {
+                        ui.label(RichText::new("Settings").size(18.0).strong());
+                        ui.add_space(10.0);
+                        pages(ui, self);
                     });
-                });
+                    body.min.x = side.right() + PAD;
+                    let mut title = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                    let name = PAGES.iter().find(|p| p.0 == self.settings_page).map_or("", |p| p.1);
+                    title.label(RichText::new(name).size(18.0));
+                    body.min.y = title.min_rect().bottom() + 14.0;
+                }
+                let layout = Layout::right_to_left(Align::Min);
+                let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(layout));
+                if corner.add(egui::Button::new("Close").frame_when_inactive(false)).clicked() {
+                    open = false;
+                }
+                let mut pane = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                pane.set_clip_rect(body.expand(2.0));
+                egui::ScrollArea::vertical()
+                    .id_salt(("settings-page", self.settings_page as u8))
+                    .auto_shrink([false, false])
+                    .show(&mut pane, |ui| {
+                        // Clear of the scroll bar.
+                        ui.set_max_width(ui.available_width() - 10.0);
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        resort |= self.settings_body(ui);
+                    });
             });
         if resort {
             self.resort(ctx);
@@ -1255,6 +1252,7 @@ impl App {
     /// The open category's settings. Returns true when the sort order changed.
     fn settings_body(&mut self, ui: &mut egui::Ui) -> bool {
         use crate::app::{AtEnd, Backdrop, Dock, SettingsPage as P};
+        use crate::theme::ThemePref;
         let ctx = ui.ctx().clone();
         let mut resort = false;
         match self.settings_page {
@@ -1277,8 +1275,7 @@ impl App {
                 check(ui, &mut self.settings.wheel_turns, "Mouse wheel turns pages (instead of zooming)", "");
                 check(ui, &mut self.settings.glide, "Glide from one image to the next", "");
                 ui.add_enabled_ui(self.settings.glide, |ui| {
-                    ui.horizontal(|ui| {
-                        row_label(ui, "Glide time");
+                    setting_row(ui, "Glide time", |ui| {
                         ui.add(
                             egui::Slider::new(&mut self.settings.glide_ms, 100..=2000)
                                 .logarithmic(true)
@@ -1295,8 +1292,48 @@ impl App {
                 if sharp != self.settings.sharp_pixels {
                     self.reupload();
                 }
+                heading(ui, "Videos");
+                let key = self.keymap.text(Action::SaveFrame);
+                let mut on = !key.is_empty();
+                check(ui, &mut on, "C saves the video frame on screen as a picture", if key == "C" { "" } else { &key });
+                if on == key.is_empty() {
+                    match keys::Combo::parse("C").filter(|_| on) {
+                        Some(c) => self.bind_key(Action::SaveFrame, c, false),
+                        None => {
+                            keys::set(&mut self.settings.keys, Action::SaveFrame, &[]);
+                            self.keymap = keys::Keymap::new(&self.settings.keys);
+                        }
+                    }
+                }
+                heading(ui, "Comics");
+                let (mut spread, mut rtl) = (self.settings.spread, self.settings.rtl);
+                check(ui, &mut spread, "Two pages side by side", &self.keymap.text(Action::Spread));
+                check(ui, &mut rtl, "Right to left (manga)", &self.keymap.text(Action::Rtl));
+                if spread != self.settings.spread {
+                    self.toggle_spread();
+                }
+                if rtl != self.settings.rtl {
+                    self.toggle_rtl();
+                }
+                let split = self.keymap.text(Action::SplitWide);
+                check(
+                    ui,
+                    &mut self.settings.split_wide,
+                    "Split wide pages: read a double-page scan a half at a time",
+                    &split,
+                );
+                heading(ui, "Slideshow");
+                setting_row(ui, "Seconds per image", |ui| {
+                    for &secs in SLIDESHOW_STEPS {
+                        let selected = self.settings.slideshow_secs == secs;
+                        if ui.add(egui::Button::selectable(selected, format!("{secs}"))).clicked() {
+                            self.set_slideshow_secs(secs);
+                        }
+                    }
+                });
+                check(ui, &mut self.settings.slideshow_stops, "Stop at the last image (instead of starting over)", "");
             }
-            P::Browsing => {
+            P::Folders => {
                 let mut at_end = self.settings.at_end;
                 choice(
                     ui,
@@ -1346,26 +1383,54 @@ impl App {
                     self.settings.folder_order = false;
                     resort = true;
                 }
+                heading(ui, "Files and history");
+                check(ui, &mut self.settings.ask_before_delete, "Ask before deleting", &self.keymap.text(Action::Delete));
+                ui.horizontal(|ui| {
+                    let n = self.settings.history.len();
+                    if ui.add_enabled(n > 0, egui::Button::new("Clear the Continue list")).clicked() {
+                        self.settings.history.clear();
+                        self.toast("Continue list cleared");
+                    }
+                    ui.label(dim(&format!("{n} remembered")));
+                });
             }
-            P::Comics => {
-                let (mut spread, mut rtl) = (self.settings.spread, self.settings.rtl);
-                check(ui, &mut spread, "Two pages side by side", &self.keymap.text(Action::Spread));
-                check(ui, &mut rtl, "Right to left (manga)", &self.keymap.text(Action::Rtl));
-                if spread != self.settings.spread {
-                    self.toggle_spread();
-                }
-                if rtl != self.settings.rtl {
-                    self.toggle_rtl();
-                }
-                let split = self.keymap.text(Action::SplitWide);
-                check(
+            P::Look => {
+                let mut pref = self.settings.theme;
+                let system = if cfg!(windows) { "Like Windows" } else { "Like the system" };
+                choice(
                     ui,
-                    &mut self.settings.split_wide,
-                    "Split wide pages: read a double-page scan a half at a time",
-                    &split,
+                    "Theme",
+                    &mut pref,
+                    &[(ThemePref::System, system), (ThemePref::Dark, "Dark"), (ThemePref::Light, "Light")],
                 );
-            }
-            P::Thumbnails => {
+                if pref != self.settings.theme {
+                    self.set_theme(&ctx, pref);
+                }
+                setting_row(ui, "Interface size", |ui| {
+                    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                        let selected = (ctx.zoom_factor() - scale).abs() < 0.01;
+                        if ui.add(egui::Button::selectable(selected, format!("{:.0}%", scale * 100.0))).clicked() {
+                            ctx.set_zoom_factor(scale);
+                        }
+                    }
+                });
+                choice(
+                    ui,
+                    "Background",
+                    &mut self.settings.backdrop,
+                    &[
+                        (Backdrop::Theme, "Theme"),
+                        (Backdrop::Black, "Black"),
+                        (Backdrop::Gray, "Grey"),
+                        (Backdrop::White, "White"),
+                    ],
+                );
+                check(ui, &mut self.settings.checker, "Checkerboard behind see-through images", "");
+                check(ui, &mut self.settings.high_contrast, "High contrast", "");
+                check(ui, &mut self.settings.reduce_motion, "Reduce motion", "");
+                check(ui, &mut self.settings.show_page_bar, "Show the position bar at the bottom", "");
+                check(ui, &mut self.settings.show_info, "Show the info panel", &self.keymap.text(Action::Info));
+                heading(ui, "Thumbnails");
                 let key = self.keymap.text(Action::Thumbs);
                 check(ui, &mut self.settings.thumbs_on, "Show thumbnails of the folder", &key);
                 ui.add_enabled_ui(self.settings.thumbs_on, |ui| {
@@ -1398,67 +1463,14 @@ impl App {
                 });
                 check(ui, &mut self.settings.bar_preview, "Preview the page under the mouse on the position bar", "");
             }
-            P::Slideshow => {
-                ui.horizontal_wrapped(|ui| {
-                    row_label(ui, "Seconds per image");
-                    for &secs in SLIDESHOW_STEPS {
-                        let selected = self.settings.slideshow_secs == secs;
-                        if ui.add(egui::Button::selectable(selected, format!("{secs}"))).clicked() {
-                            self.set_slideshow_secs(secs);
-                        }
-                    }
-                });
-                check(ui, &mut self.settings.slideshow_stops, "Stop at the last image (instead of starting over)", "");
-            }
-            P::Look => {
-                let mut pref = self.settings.theme;
-                let system = if cfg!(windows) { "Like Windows" } else { "Like the system" };
-                use crate::theme::ThemePref;
-                choice(
-                    ui,
-                    "Theme",
-                    &mut pref,
-                    &[(ThemePref::System, system), (ThemePref::Dark, "Dark"), (ThemePref::Light, "Light")],
-                );
-                if pref != self.settings.theme {
-                    self.set_theme(&ctx, pref);
-                }
-                ui.horizontal_wrapped(|ui| {
-                    row_label(ui, "Interface size");
-                    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-                        let selected = (ctx.zoom_factor() - scale).abs() < 0.01;
-                        if ui.add(egui::Button::selectable(selected, format!("{:.0}%", scale * 100.0))).clicked() {
-                            ctx.set_zoom_factor(scale);
-                        }
-                    }
-                });
-                choice(
-                    ui,
-                    "Background",
-                    &mut self.settings.backdrop,
-                    &[
-                        (Backdrop::Theme, "Theme"),
-                        (Backdrop::Black, "Black"),
-                        (Backdrop::Gray, "Grey"),
-                        (Backdrop::White, "White"),
-                    ],
-                );
-                check(ui, &mut self.settings.checker, "Checkerboard behind see-through images", "");
-                check(ui, &mut self.settings.high_contrast, "High contrast", "");
-                check(ui, &mut self.settings.reduce_motion, "Reduce motion", "");
-                check(ui, &mut self.settings.show_page_bar, "Show the position bar at the bottom", "");
-                check(ui, &mut self.settings.show_info, "Show the info panel", &self.keymap.text(Action::Info));
-            }
             P::Window => {
                 check(ui, &mut self.settings.single_instance, "Open files in this window when it's already open", "");
                 if !cfg!(target_os = "macos") {
-                    ui.horizontal(|ui| {
-                        check(ui, &mut self.settings.ask_default, "Now and then, offer to be the default viewer", "");
-                        if ui.button("Make default…").clicked() {
-                            self.offer_default = true;
-                            self.default_menu = true;
-                        }
-                    });
+                    check(ui, &mut self.settings.ask_default, "Now and then, offer to be the default viewer", "");
+                    if ui.button("Make default…").clicked() {
+                        self.offer_default = true;
+                        self.default_menu = true;
+                    }
                 }
                 check(ui, &mut self.settings.start_fullscreen, "Start in fullscreen", "");
                 check(ui, &mut self.settings.esc_closes, "Esc closes the window when nothing else is open", "");
@@ -1471,18 +1483,12 @@ impl App {
                         &[(1.0, "1 s"), (1.8, "2 s"), (3.0, "3 s"), (5.0, "5 s")],
                     );
                 });
-                check(ui, &mut self.settings.page_number_fullscreen, "Page number in the corner in fullscreen", "");
-            }
-            P::Files => {
-                check(ui, &mut self.settings.ask_before_delete, "Ask before deleting", &self.keymap.text(Action::Delete));
-                ui.horizontal(|ui| {
-                    let n = self.settings.history.len();
-                    if ui.add_enabled(n > 0, egui::Button::new("Clear the Continue list")).clicked() {
-                        self.settings.history.clear();
-                        self.toast("Continue list cleared");
-                    }
-                    ui.label(dim(&format!("{n} remembered")));
-                });
+                heading(ui, "Settings");
+                let reset = ui.button("Reset all").on_hover_text("Back to the defaults (keeps history and bookmarks)");
+                if reset.clicked() {
+                    self.reset_settings(&ctx);
+                    resort = true;
+                }
             }
             P::Performance => {
                 choice(
@@ -1510,9 +1516,10 @@ impl App {
                 ui.label(dim(&format!("Now: {ready} images ready, {thumbs} thumbnails in memory")));
             }
             P::Toolbar => {
-                ui.columns(2, |cols| {
+                let n = if ui.available_width() < 460.0 { 1 } else { 2 };
+                ui.columns(n, |cols| {
                     for (i, (key, label)) in TOOLBAR_BUTTONS.iter().enumerate() {
-                        let ui = &mut cols[i % 2];
+                        let ui = &mut cols[i % n];
                         let mut shown = self.button_on(key);
                         if ui.checkbox(&mut shown, *label).changed() {
                             self.settings.toolbar.retain(|k| k != key);
@@ -1530,7 +1537,7 @@ impl App {
 
     /// Every rebindable shortcut: Set replaces the keys, + adds one more.
     fn shortcut_settings(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(dim("Arrows, Space, Esc and the mouse stay as they are."));
             let changed = !self.settings.keys.is_empty();
             if ui.add_enabled(changed, egui::Button::new("Reset all shortcuts")).clicked() {
@@ -1539,40 +1546,45 @@ impl App {
                 self.keymap = keys::Keymap::new(&self.settings.keys);
             }
         });
-        egui::Grid::new("shortcuts").num_columns(3).spacing([14.0, 4.0]).striped(false).show(ui, |ui| {
-            for d in &keys::DEFS {
-                ui.label(d.label);
-                let waiting = self.capturing.is_some_and(|(a, _)| a == d.action);
-                let text = self.keymap.text(d.action);
-                let shown = if waiting {
-                    RichText::new("press a key…  (Esc cancels)").color(theme::text())
-                } else if text.is_empty() {
-                    dim("none")
-                } else {
-                    RichText::new(text).monospace()
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for d in &keys::DEFS {
+            let waiting = self.capturing.is_some_and(|(a, _)| a == d.action);
+            let text = self.keymap.text(d.action);
+            let shown = if waiting {
+                RichText::new("press a key…  (Esc cancels)").color(theme::text())
+            } else if text.is_empty() {
+                dim("none")
+            } else {
+                RichText::new(&text).monospace()
+            };
+            // From the right: the buttons, the keys, and the name in what's left.
+            let row = Vec2::new(ui.available_width(), 24.0);
+            ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let button = |ui: &mut egui::Ui, on: bool, text: &str, width: f32, tip: &str| {
+                    let size = Vec2::new(width, 22.0);
+                    ui.add_enabled(on, egui::Button::new(text).small().min_size(size)).on_hover_text(tip).clicked()
                 };
+                if button(ui, !text.is_empty(), "×", 24.0, "No key") {
+                    keys::set(&mut self.settings.keys, d.action, &[]);
+                    self.keymap = keys::Keymap::new(&self.settings.keys);
+                }
+                if button(ui, self.settings.keys.contains_key(d.id), "Default", 60.0, "Back to the usual key") {
+                    self.settings.keys.remove(d.id);
+                    self.keymap = keys::Keymap::new(&self.settings.keys);
+                }
+                if button(ui, true, "+", 24.0, "Add another key") {
+                    self.capturing = Some((d.action, true));
+                }
+                if button(ui, true, "Set", 40.0, "Replace with the next key you press") {
+                    self.capturing = Some((d.action, false));
+                }
                 ui.label(shown);
-                ui.horizontal(|ui| {
-                    if ui.small_button("Set").on_hover_text("Replace with the next key you press").clicked() {
-                        self.capturing = Some((d.action, false));
-                    }
-                    if ui.small_button("+").on_hover_text("Add another key").clicked() {
-                        self.capturing = Some((d.action, true));
-                    }
-                    let changed = self.settings.keys.contains_key(d.id);
-                    if changed && ui.small_button("Default").clicked() {
-                        self.settings.keys.remove(d.id);
-                        self.keymap = keys::Keymap::new(&self.settings.keys);
-                    }
-                    if !self.keymap.get(d.action).is_empty() && ui.small_button("×").on_hover_text("No key").clicked()
-                    {
-                        keys::set(&mut self.settings.keys, d.action, &[]);
-                        self.keymap = keys::Keymap::new(&self.settings.keys);
-                    }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(d.label).truncate());
                 });
-                ui.end_row();
-            }
-        });
+            });
+        }
     }
 
     fn ask_twins(&mut self) {
@@ -2131,12 +2143,37 @@ fn toggle_item(ui: &mut egui::Ui, on: bool, label: &str, shortcut: &str) -> bool
 
 /// A setting switch with its key, if it has one.
 fn check(ui: &mut egui::Ui, value: &mut bool, label: &str, key: &str) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(value, label);
         if !key.is_empty() {
             ui.label(RichText::new(key).monospace().color(theme::text_dim()));
         }
     });
+}
+
+/// The name of a group of settings further down a page.
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(RichText::new(text).size(15.0));
+}
+
+/// A setting's name and its controls. The names share a column so the controls line up; in a
+/// narrow window the controls go below.
+fn setting_row(ui: &mut egui::Ui, label: &str, controls: impl FnOnce(&mut egui::Ui)) {
+    const NAMES: f32 = 150.0;
+    if ui.available_width() < 420.0 {
+        ui.label(dim(label));
+        ui.horizontal_wrapped(controls);
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.scope(|ui| {
+                ui.set_width(NAMES);
+                row_label(ui, label);
+            });
+            ui.horizontal_wrapped(controls);
+        });
+    }
 }
 
 /// A row's name, the same height as the buttons after it so they line up.
@@ -2151,10 +2188,7 @@ fn row_label(ui: &mut egui::Ui, text: &str) {
 
 /// One of a few options, as a row of square buttons.
 fn choice<T: PartialEq + Copy>(ui: &mut egui::Ui, label: &str, value: &mut T, options: &[(T, &str)]) {
-    ui.horizontal_wrapped(|ui| {
-        if !label.is_empty() {
-            row_label(ui, label);
-        }
+    setting_row(ui, label, |ui| {
         for (option, text) in options {
             if ui.add(egui::Button::selectable(*value == *option, *text)).clicked() {
                 *value = *option;

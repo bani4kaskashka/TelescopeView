@@ -109,9 +109,9 @@ pub const DEFS: [Def; COUNT] = [
     def(A::Strip, "strip", "Strip: one long scroll (webtoons)", &["V"]),
     def(A::Spread, "spread", "Two pages side by side", &["P"]),
     def(A::Rtl, "rtl", "Right to left (manga)", &["M"]),
-    rep(A::StepBack, "step_back", "Shift pairs back / animation frame back", &["Comma"]),
-    rep(A::StepOn, "step_on", "Shift pairs on / animation frame on", &["Period"]),
-    def(A::Pause, "pause", "Pause / play an animation", &["K"]),
+    rep(A::StepBack, "step_back", "Shift pairs back / animation frame back / video 5 s back", &["Comma"]),
+    rep(A::StepOn, "step_on", "Shift pairs on / animation frame on / video 5 s on", &["Period"]),
+    def(A::Pause, "pause", "Pause / play a video or animation", &["K"]),
     def(A::Slideshow, "slideshow", "Slideshow", &["S"]),
     def(A::Info, "info", "Info", &["I"]),
     def(A::Fullscreen, "fullscreen", "Fullscreen", &["F11", "Enter"]),
@@ -137,7 +137,8 @@ pub const DEFS: [Def; COUNT] = [
     def(A::Reload, "reload", "Reload the folder", &["F5"]),
     def(A::SelectText, "select_text", "Select text in the picture", &["Shift+T"]),
     def(A::CopyText, "copy_text", "Copy the selected text", &["Ctrl+T"]),
-    def(A::SaveFrame, "save_frame", "Save the video frame on screen", &["C"]),
+    // No key until it's asked for (Settings, Viewing): C was too easy to hit by accident.
+    def(A::SaveFrame, "save_frame", "Save the video frame on screen", &[]),
     def(A::Close, "close", "Close the window", &["Ctrl+W", "Ctrl+Q"]),
 ];
 

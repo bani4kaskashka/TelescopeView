@@ -213,8 +213,6 @@ pub struct Settings {
     pub default_asked_at: u64,
     /// ← → pan a zoomed-in image sideways, turning only at its edge.
     pub arrows_pan: bool,
-    /// A small "12 / 240" in the corner while the bars are hidden in fullscreen.
-    pub page_number_fullscreen: bool,
     /// A checkerboard behind see-through images.
     pub checker: bool,
     pub backdrop: Backdrop,
@@ -266,13 +264,9 @@ pub enum Dock {
 pub enum SettingsPage {
     #[default]
     Viewing,
-    Browsing,
-    Comics,
-    Thumbnails,
-    Slideshow,
+    Folders,
     Look,
     Window,
-    Files,
     Performance,
     Toolbar,
     Shortcuts,
@@ -350,7 +344,6 @@ impl Default for Settings {
             default_off: Vec::new(),
             default_asked_at: 0,
             arrows_pan: true,
-            page_number_fullscreen: true,
             checker: true,
             backdrop: Backdrop::Theme,
             sharp_pixels: false,
@@ -433,8 +426,8 @@ pub struct App {
     pub show_settings: bool,
     /// Waiting for Enter / Esc before deleting this file ("Ask before deleting").
     pub confirm_delete: Option<PathBuf>,
-    /// The folders next to the open one, for the Chapters menu: (parent, list).
-    pub chapters: Option<(PathBuf, Vec<PathBuf>)>,
+    /// The folders next to the open one, for the Folders menu: (parent, list).
+    pub siblings: Option<(PathBuf, Vec<PathBuf>)>,
     pub checker_tex: egui::TextureHandle,
     /// Wheel notches turned into zoom (when the wheel zooms), applied around the cursor.
     pub wheel_zoom: f32,
@@ -454,6 +447,10 @@ pub struct App {
     pub video_opening: Vec<crate::video::Opening>,
     /// Where the seek bar is being dragged to, in seconds.
     pub video_drag: Option<f64>,
+    /// When an arrow key last skipped in the video or changed its volume.
+    pub video_key: Option<Instant>,
+    /// The screen is being kept on (a slideshow or a video is running).
+    awake: bool,
     /// The "make TelescopeView the default" offer is due this session.
     pub offer_default: bool,
     /// The default card was opened from the menu (no "don't ask again", no waiting).
@@ -511,6 +508,8 @@ pub struct App {
     pub followed: bool,
     /// The next listing asks Explorer for its order again (F5, a file opened by hand).
     pub ask_window: bool,
+    /// Asked for already, before the window existed: a folder and its window's order.
+    early_order: Option<(PathBuf, files::WindowOrder)>,
     /// Frames being saved by the shortcut report back here.
     pub frame_saves: (std::sync::mpsc::Sender<FrameSaved>, std::sync::mpsc::Receiver<FrameSaved>),
     /// Save an enlarged copy, working on its own thread.
@@ -536,7 +535,12 @@ pub struct Stats {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>, restore: Restore) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial: Option<PathBuf>,
+        early: Option<crate::loader::Early>,
+        restore: Restore,
+    ) -> Self {
         theme::apply(&cc.egui_ctx, true, false);
         // Asked from the GPU itself: egui's own `max_texture_side` is still a 2048 placeholder
         // before the first frame, which would shrink every big photo (and slowly).
@@ -582,7 +586,7 @@ impl App {
             show_help: false,
             show_settings: false,
             confirm_delete: None,
-            chapters: None,
+            siblings: None,
             checker_tex: checker_texture(&cc.egui_ctx),
             wheel_zoom: 1.0,
             last_hop: None,
@@ -599,6 +603,8 @@ impl App {
             video_tried: None,
             video_opening: Vec::new(),
             video_drag: None,
+            video_key: None,
+            awake: false,
             renaming: None,
             goto: None,
             applied_theme: None,
@@ -627,12 +633,17 @@ impl App {
             frames: None,
             followed: false,
             ask_window: false,
+            early_order: None,
             frame_saves: std::sync::mpsc::channel(),
             enlarging: None,
             text: None,
         };
         crate::instance::listen(cc.egui_ctx.clone(), app.take_launches.clone(), app.pending_open.clone());
         app.offer_default = Self::default_offer_due(&app.settings);
+        if let Some(mut early) = early {
+            app.early_order = early.order.take();
+            app.loader.adopt(early);
+        }
         if let Some(p) = initial {
             app.open(&cc.egui_ctx, p);
         }
@@ -719,7 +730,11 @@ impl App {
         if self.settings.folder_order && dir.is_dir() {
             let known = match was_followed && !ask {
                 true => Some(self.files.clone()),
-                false => files::window_order(&dir).or_else(|| was_followed.then(|| self.files.clone())),
+                false => {
+                    let early = self.early_order.take().filter(|(d, _)| *d == dir).map(|(_, order)| order);
+                    let order = early.unwrap_or_else(|| files::ask_window_order(&dir));
+                    order.wait().or_else(|| was_followed.then(|| self.files.clone()))
+                }
             };
             if let Some(known) = known {
                 files::keep_order(&mut files, &known);
@@ -1381,16 +1396,16 @@ impl App {
         self.decoded.clear();
     }
 
-    /// Chapters of the series the open folder belongs to (the folders next to it).
-    pub fn chapter_list(&mut self) -> Vec<PathBuf> {
+    /// The folders and archives next to the open one (a comic's other chapters, say).
+    pub fn sibling_list(&mut self) -> Vec<PathBuf> {
         let Some(parent) = self.dir.as_deref().and_then(Path::parent).map(Path::to_path_buf) else {
             return Vec::new();
         };
-        if self.chapters.as_ref().is_none_or(|(p, _)| *p != parent) {
+        if self.siblings.as_ref().is_none_or(|(p, _)| *p != parent) {
             let list: Vec<PathBuf> = files::child_containers(&parent).into_iter().take(1000).collect();
-            self.chapters = Some((parent, list));
+            self.siblings = Some((parent, list));
         }
-        self.chapters.as_ref().map(|(_, l)| l.clone()).unwrap_or_default()
+        self.siblings.as_ref().map(|(_, l)| l.clone()).unwrap_or_default()
     }
 
     pub fn reset_settings(&mut self, ctx: &egui::Context) {
@@ -1433,7 +1448,6 @@ impl App {
                 Some(Instant::now())
             }
         };
-        keep_display_awake(self.slideshow.is_some());
     }
 
     pub fn set_slideshow_secs(&mut self, secs: u32) {
@@ -1458,7 +1472,6 @@ impl App {
             self.strip_tick = Some(now);
             if !self.strip_scroll_now(ctx, self.view_size.y / secs * dt, true) {
                 self.slideshow = None;
-                keep_display_awake(false);
             }
             ctx.request_repaint();
             return;
@@ -1467,14 +1480,14 @@ impl App {
         // Only counts while the current image is actually on screen, so a slow drive never
         // makes the slideshow skip pages.
         let on_screen = self.shown.as_ref().map(|s| &s.path) == self.current();
-        if on_screen && since.elapsed() >= interval {
+        // A video plays to its end first.
+        if on_screen && since.elapsed() >= interval && !self.video_playing() {
             // In book mode a step is a whole pair.
             let next = if self.spread_on() { self.spread_target(1) as usize } else { self.index + 1 };
             if next < self.files.len() {
                 self.go_to(ctx, next, true, false);
             } else if self.settings.slideshow_stops {
                 self.slideshow = None;
-                keep_display_awake(false);
                 self.toast("Slideshow finished");
                 return;
             } else {
@@ -1589,7 +1602,8 @@ impl App {
             self.shown = Some(Shown { path, pic, since: Instant::now() });
             self.anim_pause = None;
             // Locked: same zoom and the same spot, for comparing shots. Otherwise fit again.
-            if !(self.settings.lock_zoom && self.zoom.is_some()) {
+            // A video always starts fitted.
+            if !(self.settings.lock_zoom && self.zoom.is_some()) || self.current().is_some_and(|p| crate::video::is_video(p)) {
                 self.zoom = None;
                 // Taller than the window: start at the top (or the bottom when scrolling back up).
                 self.pan = Vec2::new(0.0, if self.enter_at_bottom { f32::NEG_INFINITY } else { f32::INFINITY });
@@ -1674,6 +1688,7 @@ impl App {
         }
         if hit(Action::Settings) {
             self.show_settings = !self.show_settings;
+            self.show_help = false;
         }
         if hit(Action::Close) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1733,6 +1748,7 @@ impl App {
         } else {
             space
         };
+        let (arrows, down) = self.video_arrows(arrows, down);
         // Zoomed in wider than the window: the arrows look around first (see below).
         let arrows_turn = !(pan_sideways && arrows != 0);
         // Right to left: the arrows follow the page, so ← reads on.
@@ -1864,6 +1880,7 @@ impl App {
         }
         if hit(Action::Help) {
             self.show_help = !self.show_help;
+            self.show_settings = false;
         }
         if hit(Action::Fullscreen) {
             self.toggle_fullscreen(ctx);
@@ -1895,6 +1912,11 @@ impl App {
         }
         let Some(combo) = combo else { return };
         self.capturing = None;
+        self.bind_key(action, combo, add);
+    }
+
+    /// Puts `combo` on `action`, next to the keys it has or instead of them.
+    pub fn bind_key(&mut self, action: Action, combo: keys::Combo, add: bool) {
         // A key does one thing: taken from whatever had it.
         if let Some(other) = self.keymap.owner(combo)
             && other != action
@@ -1986,10 +2008,8 @@ impl App {
 
     /// Pauses an animation and moves `by` frames.
     pub fn step_frame(&mut self, by: isize) {
-        // A video jumps 5 seconds instead.
-        if let Some(v) = &mut self.video {
-            let to = v.position() + 5.0 * by as f64;
-            v.seek(to);
+        if self.video.is_some() {
+            self.skip_video(by);
             return;
         }
         let Some((frame, n, _)) = self.anim_state() else { return };
@@ -2274,6 +2294,11 @@ impl eframe::App for App {
             }
         }
         self.tick_slideshow(ctx);
+        let awake = self.slideshow.is_some() || self.video_playing();
+        if awake != self.awake {
+            self.awake = awake;
+            keep_display_awake(awake);
+        }
         self.refresh(ctx);
         // The root ui comes with a margin; the bars and the image go edge to edge.
         let full = ctx.content_rect();
@@ -2416,7 +2441,7 @@ pub fn is_fullscreen(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
 }
 
-/// Stops the screen from going to sleep while a slideshow runs.
+/// Stops the screen from going to sleep while a slideshow or a video runs.
 fn keep_display_awake(on: bool) {
     #[cfg(windows)]
     {

@@ -22,6 +22,10 @@ pub const EXTENSIONS: &[&str] = &[
 const MAX_SIDE: u32 = 2560;
 /// Frame rates above this are thinned out.
 const MAX_FPS: f64 = 60.0;
+/// Arrow presses closer together than this are added up into one jump.
+const SKIP_GAP: Duration = Duration::from_millis(150);
+/// No arrow press for this long: the key was let go.
+const LET_GO: Duration = Duration::from_millis(600);
 
 pub fn is_video(p: &Path) -> bool {
     let ext = crate::files::ext_lower(p);
@@ -97,10 +101,12 @@ pub(crate) fn ffmpeg_missing(e: std::io::Error) -> String {
 
 /// One frame from about a second in (the very start is often black), as PNG bytes.
 pub fn poster(path: &Path) -> Result<Vec<u8>, String> {
-    // The very first frame: playback starts on the same picture, so nothing jumps.
+    // The very first frame: playback starts on the same picture, so nothing jumps. Some videos
+    // have pixels that aren't square (DVDs): they're stretched to the shape they're meant to be.
     let out = command("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
+        .args(["-vf", "scale=iw*sar:ih,setsar=1"])
         .args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
@@ -143,6 +149,8 @@ pub fn still(bytes: &[u8], ext: &str) -> Result<Vec<u8>, String> {
 pub(crate) struct Info {
     /// Decoded frame size (turned like the phone held it, scaled to `MAX_SIDE`).
     size: [usize; 2],
+    /// The same before scaling, with the pixels made square.
+    full: [usize; 2],
     fps: f64,
     pub(crate) duration: f64,
     audio: bool,
@@ -162,7 +170,7 @@ pub(crate) struct Source {
 pub(crate) fn probe(path: &Path) -> Result<Info, String> {
     let out = command("ffprobe")
         .args(["-v", "error", "-show_entries"])
-        .arg("stream=codec_name,codec_type,width,height,avg_frame_rate,r_frame_rate,nb_frames:stream_side_data=rotation:format=duration")
+        .arg("stream=codec_name,codec_type,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,nb_frames:stream_side_data=rotation:format=duration")
         .args(["-of", "default=nw=1"])
         .arg(path)
         .stdin(Stdio::null())
@@ -171,6 +179,8 @@ pub(crate) fn probe(path: &Path) -> Result<Info, String> {
     let text = String::from_utf8_lossy(&out.stdout);
     let (mut w, mut h, mut duration, mut rotation, mut audio) = (0u32, 0u32, 0.0, 0i32, false);
     let (mut avg, mut base) = (0.0, 0.0);
+    // How wide a pixel is for its height.
+    let mut sar = 1.0;
     let (mut frames, mut name, mut codec) = (0, "", String::new());
     let mut in_video = false;
     let rate = |v: &str| match v.split_once('/') {
@@ -192,6 +202,10 @@ pub(crate) fn probe(path: &Path) -> Result<Info, String> {
             "nb_frames" if in_video => frames = v.parse().unwrap_or(0),
             "width" if in_video => w = v.parse().unwrap_or(0),
             "height" if in_video => h = v.parse().unwrap_or(0),
+            "sample_aspect_ratio" if in_video => {
+                let ratio = v.split_once(':').and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?));
+                sar = ratio.filter(|r| (0.1..=10.0).contains(r)).unwrap_or(1.0);
+            }
             "avg_frame_rate" if in_video => avg = rate(v),
             "r_frame_rate" if in_video => base = rate(v),
             "rotation" if in_video => rotation = v.parse::<f64>().unwrap_or(0.0) as i32,
@@ -204,15 +218,18 @@ pub(crate) fn probe(path: &Path) -> Result<Info, String> {
     }
     if rotation.rem_euclid(180) == 90 {
         std::mem::swap(&mut w, &mut h);
+        sar = 1.0 / sar;
     }
+    let source = [w, h];
+    let w = (w as f64 * sar).round() as u32;
     let scale = (MAX_SIDE as f64 / w.max(h) as f64).min(1.0);
     // Even sizes: some pixel formats won't scale to odd ones.
     let even = |v: u32| (((v as f64 * scale) as u32).max(2) & !1) as usize;
     // A bare stream (.hevc, .h264) has no length, and its average rate is a guess.
     let fps = if duration > 0.0 && avg > 1.0 { avg } else if base > 1.0 { base } else { avg };
     let fps = if fps.is_finite() && fps > 1.0 { fps } else { 30.0 };
-    let source = Source { size: [w, h], fps, frames, codec };
-    Ok(Info { size: [even(w), even(h)], fps: fps.min(MAX_FPS), duration, audio, source })
+    let source = Source { size: source, fps, frames, codec };
+    Ok(Info { size: [even(w), even(h)], full: [w as usize, h as usize], fps: fps.min(MAX_FPS), duration, audio, source })
 }
 
 /// The sound card side: a queue of samples ffmpeg fills and the device drains.
@@ -413,7 +430,7 @@ impl Player {
     /// The frame on screen and its time, for saving. The third is set when the video plays
     /// smaller than the file is (over `MAX_SIDE`).
     pub fn shown(&self) -> Option<(Arc<ColorImage>, f64, Option<Refetch>)> {
-        let scaled = self.info.source.size.map(|v| v as usize) != self.info.size;
+        let scaled = self.info.full != self.info.size;
         // ffmpeg hands each time slot the frame nearest to it, and nothing from before the seek.
         let from = (self.shown_at - 0.5 / self.info.fps).max(self.seek_at - 0.001);
         let refetch = Refetch { from, fps: self.info.fps, seekable: self.info.duration > 0.0 };
@@ -715,17 +732,91 @@ impl crate::app::App {
             }
         }
         self.video_opening.retain(|o| want.as_ref() == Some(&o.path) || ahead.contains(&o.path));
+        // Only once what's on screen is up: starting three videos at a time slows down the one
+        // being waited for.
+        let waiting = self.current().is_some_and(|p| !self.cache.contains_key(p))
+            || self.video_starting()
+            || self.video.as_ref().is_some_and(|v| v.texture.is_none() && !v.ended && !v.paused);
+        if waiting && !ahead.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
         for p in ahead {
-            if !self.video_opening.iter().any(|o| o.path == p) {
+            if !waiting && !self.video_opening.iter().any(|o| o.path == p) {
                 self.video_opening.push(Opening::new(&p, volume, true));
             }
         }
         for o in &mut self.video_opening {
             o.poll();
         }
+        // Arrow presses that came quickly: one jump to where they add up to.
+        if let (Some(v), Some(to), Some(key)) = (&mut self.video, self.video_drag, self.video_key)
+            && !ctx.input(|i| i.pointer.any_down())
+        {
+            if key.elapsed() >= SKIP_GAP {
+                self.video_drag = None;
+                v.seek(to);
+            } else {
+                ctx.request_repaint_after(SKIP_GAP - key.elapsed());
+            }
+        }
         if let Some(v) = &mut self.video {
             v.tick(ctx);
         }
+    }
+
+    /// Whether a video is running right now (not paused, not at its end).
+    pub fn video_playing(&self) -> bool {
+        self.video.as_ref().is_some_and(|v| !v.paused && !v.ended)
+    }
+
+    /// The arrow keys on a video that isn't over: ← → skip 5 seconds, ↑ ↓ change the volume.
+    /// Returns what's left of them for the pages.
+    pub fn video_arrows(&mut self, across: isize, down: isize) -> (isize, isize) {
+        let Some(v) = &self.video else { return (across, down) };
+        if across == 0 && down == 0 {
+            return (0, 0);
+        }
+        let held = self.video_key.is_some_and(|t| t.elapsed() < LET_GO);
+        let over = v.ended || (across > 0 && v.duration() > 0.0 && v.position() + 0.06 >= v.duration());
+        if over {
+            // A key still held from skipping must not run on into the next file.
+            if held {
+                self.video_key = Some(Instant::now());
+                return (0, 0);
+            }
+            return (across, down);
+        }
+        if across != 0 {
+            self.skip_video(across);
+        }
+        if down != 0 {
+            self.settings.volume = (self.settings.volume - 0.05 * down as f32).clamp(0.0, 1.0);
+            self.settings.muted &= down > 0;
+            let volume = self.volume();
+            if let Some(v) = &self.video {
+                v.set_volume(volume);
+            }
+            self.video_key = Some(Instant::now());
+        }
+        (0, 0)
+    }
+
+    /// Jumps `by` times 5 seconds.
+    pub fn skip_video(&mut self, by: isize) {
+        let Some(v) = &mut self.video else { return };
+        if v.duration() <= 0.0 {
+            self.toast("This video can't be skipped through");
+            return;
+        }
+        let to = (self.video_drag.unwrap_or(v.position()) + 5.0 * by as f64).clamp(0.0, v.duration());
+        // The first press jumps at once; a held key would start ffmpeg 30 times a second, so
+        // those add up first (see `sync_video`).
+        if self.video_drag.is_none() && self.video_key.is_none_or(|t| t.elapsed() >= SKIP_GAP) {
+            v.seek(to);
+        } else {
+            self.video_drag = Some(to);
+        }
+        self.video_key = Some(Instant::now());
     }
 
     /// The video on screen is still starting.
@@ -742,7 +833,8 @@ impl crate::app::App {
         let Some(v) = &self.video else { return };
         let (paused, duration, position) = (v.paused, v.duration(), v.position());
         let near = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y > rect.bottom() - 90.0 && rect.contains(p));
-        let recent = self.last_activity.elapsed() < Duration::from_millis(2500);
+        let recent = self.last_activity.elapsed() < Duration::from_millis(2500)
+            || self.video_key.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
         if !(paused || recent || near || self.video_drag.is_some()) {
             return;
         }
@@ -906,6 +998,26 @@ mod tests {
             check(&player, "a frame further on");
         }
         assert!(seen.len() >= 8, "the seeks land on different frames: {seen:?}");
+    }
+
+    #[test]
+    fn pixels_that_arent_square_are_stretched_into_shape() {
+        let dir = std::env::temp_dir().join("telescopeview-tests").join("dvd");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dvd.mp4");
+        let made = command("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=720x576:d=0.2,setsar=64/45"])
+            .args(["-c:v", "mpeg4"])
+            .arg(&path)
+            .stdin(Stdio::null())
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("no ffmpeg to make a test video with, skipping");
+            return;
+        }
+        assert_eq!(probe(&path).unwrap().size, [1024, 576]);
+        let first = image::load_from_memory(&poster(&path).unwrap()).unwrap();
+        assert_eq!((first.width(), first.height()), (1024, 576), "the first frame has the same shape");
     }
 
     #[test]

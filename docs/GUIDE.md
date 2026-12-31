@@ -42,8 +42,10 @@ zoom lock, thumbnails and the slideshow. Settings, Toolbar puts any of those bac
 - **Animations** (GIF, APNG, WebP): K pauses, `,` and `.` step frame by frame.
 - **Videos:** play on their own; the ones either side are opened ahead, so moving to them starts
   at once (loading dots while one still starts). Space or K (or a click on it, away from the two edges) plays /
-  pauses, C saves the frame on screen, `,` and `.` jump 5 seconds, and the bar along the bottom (shown while the mouse moves or it's paused)
-  has the seek bar, mute and volume.
+  pauses, ← and → skip 5 seconds back and on, ↑ and ↓ change the volume, and the bar along the bottom (shown while the mouse moves or it's paused)
+  has the seek bar, mute and volume. The arrows never leave a video that's still going: once it's
+  over, → opens the next file. PgUp / PgDn, A / D and the toolbar buttons always do. A video fills
+  the window whatever size it is, and fits it again when the window changes; the wheel zooms in.
 - **Thumbnails** (N, or the view menu): every picture in the folder in a strip that slides out
   when the mouse touches its edge. The pin in its corner keeps it on screen; drag the panel to
   any side of the window to move it there. Right-click it for size, a floating panel and the
@@ -53,7 +55,7 @@ zoom lock, thumbnails and the slideshow. Settings, Toolbar puts any of those bac
   under its real name) / path / the file itself (Ctrl+Shift+F, pastes into Explorer), show in Explorer, rename (F2), delete to the Recycle Bin (Del; it asks
   first unless you tick "Don't ask again", and a video pauses while it asks),
   save the rotation or flip into the file (Ctrl+S, lossless for JPEG), copy / move to a folder, set as
-  desktop background or (Windows) lock screen from the ... menu's "Set as", and on Windows Open with, Edit, Print and Properties.
+  desktop background or (Windows) lock screen from the ... menu's Picture, and on Windows Open with, Edit, Print and Properties under File.
 - **Editing:** the pencil in the top bar, Shift+E or the ... menu opens the editor along the
   bottom. Drag a dial right or up to raise it, double-click to zero it, or click it and use the
   arrow keys: light balance, brightness, exposure, contrast, highlights, shadows, saturation,
@@ -71,7 +73,7 @@ zoom lock, thumbnails and the slideshow. Settings, Toolbar puts any of those bac
   "Move to Recycle Bin" on the last page. Exact copies always show; moving the slider never scans
   again. Rotated or mirrored copies aren't found, and crops need a lower slider (about 75 for 3%
   off each side). Settings, Toolbar can give it a button.
-- **Save this frame** (C, or the ... menu / a right-click on a video): saves the frame on screen
+- **Save this frame** (the ... menu / a right-click on a video, or C once it's switched on in Settings, Viewing): saves the frame on screen
   as a PNG next to the video, named after the video and the time, and never over another file.
   Pause first to choose the frame. Nothing before it is decoded: the picture on screen is written
   as it is, and a video larger than 2560 px (which plays scaled down) has that one frame decoded
@@ -140,34 +142,33 @@ The sliders button in the toolbar (or Ctrl+,) opens Settings: the sections down 
 chosen one on the right.
 
 - **Viewing:** fit, zoom step, enlarge small images, zoom lock, mouse wheel turns pages instead
-  of zooming, click zones, arrow keys look around a zoomed-in image first, sharp pixels.
-- **Folders and order:** what happens at the last image, reopening where you left off, the same order as the folder's
-  window, sort order.
-- **Comics:** two pages, right to left, split wide pages.
-- **Thumbnails:** on or off, only at the edge, where, size, preview on the bottom bar.
-- **Slideshow:** seconds per image, stop at the end.
+  of zooming, click zones, arrow keys look around a zoomed-in image first, sharp pixels; C saves
+  the video frame on screen (off until you tick it); for comics two pages, right to left and
+  split wide pages; for the slideshow seconds per image and stop at the end.
+- **Folders:** what happens at the last image, reopening where you left off, the same order as the folder's
+  window, sort order, ask before deleting, clear the Continue list.
 - **Look:** theme, background, checkerboard, interface size, high contrast, reduce motion,
-  position bar, info panel.
-- **Window:** start in fullscreen, Esc closes, bars in fullscreen, page number in the corner,
-  one window for every file opened.
-- **Files:** ask before deleting, clear the Continue list.
+  position bar, info panel; thumbnails on or off, only at the edge, where, size, preview on the
+  bottom bar.
+- **Window:** start in fullscreen, Esc closes, bars in fullscreen, one window for every
+  file opened, make it the default viewer, reset everything.
 - **Performance:** how many images are kept ready ahead, decoding threads, thumbnail threads.
 - **Toolbar:** show or hide each button (the view menu ones can get buttons of their own too).
 - **Shortcuts:** change any key, add a second one, or go back to the default. A key taken from
   another action moves over (and says so).
 
 Also: F5 reloads the folder, 0 fits, 1 is actual size, Backspace goes back, Ctrl+W closes, and the
-... menu has a Chapters list for jumping between the folders of a series.
+... menu has a Folders list for jumping to the folders next to the open one.
 
 ## Accessibility
 
-In the ... menu: interface size 100–200% (or Ctrl + / Ctrl −), high contrast (pure black and
+In Settings, Look: interface size 100–200% (or Ctrl + / Ctrl −), high contrast (pure black and
 white, stronger lines), reduce motion (no eased scrolling), and keep the bars in fullscreen.
 Toolbar buttons carry names for screen readers.
 
 ## Default app
 
-... menu → Make default (or Settings, Window) opens a small card: tick what TelescopeView should
+Settings, Window, Make default opens a small card: tick what TelescopeView should
 open (Pictures, RAW photos, Videos, Comics), or "Pick formats…" to leave single formats, say
 PNG, to another app. Unticked types stay with whatever opens them now. Until it's the default,
 the same card comes up by itself at most once a week ("Don't ask again", or switch it off in
